@@ -39,5 +39,6 @@ def tool(schema: type[Input], service: Service, message: str) -> Callable[[Tool]
                 result = Response(success=False, error_code="DATABASE_ERROR", data={},
                                   message="The operation could not be completed.")
             return result.model_dump(mode="json")
+        invoke.input_schema = schema
         return invoke
     return decorate
