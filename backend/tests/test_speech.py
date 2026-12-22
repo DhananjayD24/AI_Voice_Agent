@@ -130,3 +130,43 @@ async def test_outage_never_uses_partial(caplog):
     assert await turn.finish([silence()]) is None
     assert not any(key == "final" for key, _ in output)
     assert "private" not in caplog.text
+
+
+@pytest.mark.asyncio
+async def test_real_sarvam_stream_over_loopback(monkeypatch):
+    """Exercise the pinned plugin's audio transport, flush and final decoding offline."""
+    from aiohttp import web
+    from aiohttp.test_utils import TestServer
+
+    received = asyncio.Event()
+
+    async def socket(request):
+        ws = web.WebSocketResponse()
+        await ws.prepare(request)
+        async for message in ws:
+            body = message.json()
+            if "audio" in body:
+                assert body["audio"]["sample_rate"] == 16000
+                received.set()
+            if body.get("type") == "flush":
+                await ws.send_json({"type": "data", "data": {
+                    "request_id": "one", "language_code": "hi-IN",
+                    "transcript": "मुझे Deluxe Room चाहिए", "speech_end": .4,
+                }})
+        return ws
+
+    app = web.Application()
+    app.router.add_get("/ws", socket)
+    async with TestServer(app) as server:
+        monkeypatch.setattr("livekit.plugins.sarvam.stt.SARVAM_STT_STREAMING_URL",
+                            str(server.make_url("/ws").with_scheme("ws")))
+        cfg = config(groq_api_key="", stt_timeout_seconds=3)
+        models = build_speech(cfg)
+        turn = Utterance(models, cfg, lambda *_: None)
+        try:
+            turn.push([silence(8000)])
+            await asyncio.wait_for(received.wait(), 3)
+            assert await turn.finish([]) == "मुझे Deluxe Room चाहिए"
+        finally:
+            await turn.aclose()
+            await models.aclose()

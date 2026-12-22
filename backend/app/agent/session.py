@@ -56,6 +56,11 @@ class Call:
                 self.idle, lambda: asyncio.create_task(self.aclose())
             )
 
+    def touch(self) -> None:
+        """Keep a call alive during speech even before the first transcript."""
+        if self._active is None or self._active.done():
+            self._arm()
+
     async def interrupt(self) -> None:
         """Stop only the current response. Keep completed tool results."""
         task = self._active
