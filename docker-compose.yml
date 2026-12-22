@@ -6,3 +6,13 @@ services:
         format: raw
     ports:
       - "127.0.0.1:8000:8000"
+
+  voice:
+    profiles: ["voice"]
+    build: ./backend
+    init: true
+    env_file:
+      - path: ./backend/.env
+        format: raw
+    command: ["python", "-m", "livekit.agents", "start", "agent.py"]
+    stop_grace_period: 30s

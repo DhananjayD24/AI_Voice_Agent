@@ -3,6 +3,112 @@
 Backend foundation for a single fictional property, Sahyadri Valley Resort.
 FastAPI has no routes in this phase. A 404 at the root is expected.
 
+## Microphone input and text replies
+
+Use an existing migrated development database. Speech and text use the same
+`Call`, history, twelve tools, confirmation checks and sticky LLM selection.
+No speech synthesis or browser UI is required. The terminal shows transcripts,
+so use test details and do not record or share terminal output containing guest data.
+Speech is sent to the configured STT provider. If Sarvam fails, the same audio
+can go to Groq. Subsequent model turns can also use provider quota.
+
+### Local Windows microphone
+
+Docker Desktop does not normally expose a Windows microphone to Linux
+containers. Use the Windows Python 3.12 virtual environment from PowerShell.
+Enable microphone access for desktop apps in Windows privacy settings. Start
+in the repository root. Install [uv](https://docs.astral.sh/uv/) first if needed.
+
+```powershell
+Set-Location backend
+if (!(Test-Path .venv/Scripts/python.exe)) { uv venv --python 3.12 .venv }
+$python = (Resolve-Path .venv/Scripts/python.exe).Path
+uv pip install --python $python -r requirements.txt
+& $python agent.py console --list-devices
+& $python agent.py console
+```
+
+Select a different microphone with `& $python agent.py console --input-device 1`
+using an ID from the list. The pinned SDK includes this Python console command.
+It is deprecated upstream. The current [LiveKit CLI](https://docs.livekit.io/reference/developer-tools/livekit-cli/agent/)
+also supports `lk agent console agent.py` from the activated environment.
+The console uses local audio I/O without a room or LiveKit Cloud credentials.
+Keep an output device available for the Python console even though Arya emits
+only text. Stop with Ctrl+C. For typing instead, run `& $python -m scripts.chat`.
+
+### Speech settings
+
+Set these in `backend/.env` before launch. Use unquoted values and restart
+the process after edits. Keep keys local.
+
+| Variable | Meaning |
+| --- | --- |
+| SARVAM_API_KEY | Enables primary [Sarvam streaming](https://docs.livekit.io/agents/models/stt/sarvam/). Without it only Groq Whisper runs. |
+| SARVAM_STT_MODEL | `saaras:v4` by default, also supports `saaras:v3` |
+| SARVAM_STT_LANGUAGE | `unknown` for automatic detection, or `hi-IN` or `en-IN` |
+| SARVAM_STT_MODE | `codemix` for Hinglish. Other options are `transcribe`, `verbatim` and `translit`. |
+| STT_KEYTERMS | Optional comma-separated public vocabulary such as Lonavala, Deluxe Room. Used for v4 keyterms and the Whisper prompt. |
+| GROQ_API_KEY | Existing Groq credential also enables `whisper-large-v3-turbo` with automatic language detection |
+| VAD_MIN_SPEECH_SECONDS | 0.14 by default. Increase if brief noises interrupt responses. |
+| VAD_SILENCE_SECONDS | 0.85 by default. Increase for longer pauses within a sentence. |
+| STT_TIMEOUT_SECONDS | 5 seconds for Sarvam connection and separately for finalization after silence |
+| STT_FALLBACK_SECONDS | 10 seconds for one Whisper request |
+
+Try saying "Hello", then "कल के लिए two guests का Deluxe Room चाहिए".
+Pause briefly before the guest count. Check speech start and end events,
+provider, partial previews when available, one final transcript per utterance,
+tool status, endpoint-to-result time and LLM first-event time. Speak again
+during a long reply to interrupt. The first greeting looks up the name directly
+without an LLM completion. Spoken approval alone cannot verify identity or
+authorize a database write.
+
+Silero runs locally. The first speech event includes pre-roll. Each subsequent
+inference frame goes to the live Sarvam socket while Silero continues listening.
+Some Sarvam versions return only finalized segments. Those received during
+speech are provisional until the local endpoint. No interim text initiates a
+tool or model turn. The LiveKit streaming fallback adapter forwards new frames
+but cannot replay the beginning of a failed stream to batch Whisper. The
+pipeline instead passes Silero's complete buffered clip to Groq once on
+failure, timeout or missing final. Silero buffers up to 120 seconds per turn.
+Keep utterances below this limit. The next turn tries Sarvam again. If both
+fail, Arya asks the caller to repeat. No audio recording is enabled.
+
+### WebRTC worker
+
+Set `LIVEKIT_URL`, `LIVEKIT_API_KEY` and `LIVEKIT_API_SECRET` for a LiveKit
+server. Use a database endpoint reachable from the container. From the
+repository root, run the worker for a dedicated one-caller room.
+
+```sh
+docker compose --profile voice up --build voice
+```
+
+The room worker subscribes to audio, links the first caller, and sends text
+chunks to that identity on the LiveKit data stream topic `arya.response`.
+It closes the session on disconnect or call expiry. It does not publish audio.
+The console prints locally instead. No server keys are needed for the isolated
+transport test below.
+
+### Offline speech and WebRTC verification
+
+Run the full Docker test command in the offline tests section below. It includes
+real Silero silence inference, scripted speech probabilities and transcripts,
+loopback Sarvam WebSocket and Groq multipart tests, timeout and quota fallback,
+interruptions, cleanup and database-backed tools. The separate PowerShell
+test below starts an isolated LiveKit server and two real RTC clients with an
+ephemeral key. It uses synthetic audio and a scripted transcript. It requires
+Docker image downloads on first use and spends no hosted provider credits.
+
+```powershell
+$env:RTC_TEST_SECRET = [guid]::NewGuid().ToString('N') + [guid]::NewGuid().ToString('N')
+try {
+    docker compose -p arya-rtc-test -f backend/tests/compose.yaml -f backend/tests/rtc.yaml up --build --abort-on-container-exit --exit-code-from suite
+} finally {
+    docker compose -p arya-rtc-test -f backend/tests/compose.yaml -f backend/tests/rtc.yaml down
+    Remove-Item Env:RTC_TEST_SECRET
+}
+```
+
 ## Arya text console
 
 Use this section with an already migrated development database. The console
