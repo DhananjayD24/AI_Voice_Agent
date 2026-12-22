@@ -96,6 +96,7 @@ class Call:
         queue = asyncio.Queue()
         task = asyncio.create_task(self._turn(text, queue.put_nowait))
         self._active = task
+
         def finished(done: asyncio.Task) -> None:
             queue.put_nowait(None)
             if self._active is done:

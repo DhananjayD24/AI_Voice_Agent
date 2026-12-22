@@ -95,9 +95,12 @@ class Gemini(google.LLM):
 def build_providers(config: Settings) -> Providers | None:
     """Allow a single configured provider, or greeting-only mode without keys."""
     models = []
+    gemini_options = {"vertexai": False}
+    if config.gemini_model == "gemini-3.8-flash":
+        gemini_options["thinking_config"] = {"thinking_level": "LOW"}
     for factory, model, secret, options in (
         (groq.LLM, config.groq_model, config.groq_api_key, {"max_retries": 0}),
-        (Gemini, config.gemini_model, config.gemini_api_key, {"vertexai": False}),
+        (Gemini, config.gemini_model, config.gemini_api_key, gemini_options),
     ):
         key = secret.get_secret_value().strip()
         if key:

@@ -7,7 +7,7 @@ from livekit.agents import APIConnectionError, llm
 
 from app.agent.providers import Providers
 from app.agent.session import Call, UNAVAILABLE
-from test_providers import Script
+from .test_providers import Script
 
 pytestmark = pytest.mark.asyncio
 HELLO = "Hi, I'm Arya, AI receptionist for Sahyadri Valley Resort. How can I help you?"
@@ -128,3 +128,23 @@ async def test_partial_response_not_replayed():
         assert (await turn(call, "Question")).startswith("Starting")
         assert not b.requests
         assert await turn(call, "Continue") == "Recovered"
+
+
+async def test_database_failure_never_invents_a_name():
+    async with Call(None) as call:
+        async def unavailable(arguments):
+            return {"success": False, "error_code": "DATABASE_ERROR", "data": {}}
+
+        call.registry["get_hotel_info"] = unavailable
+        assert await turn(call, "hello") == "Hi, I'm Arya. How can I help you?"
+        assert await turn(call, "hello") == UNAVAILABLE
+
+
+async def test_separate_call_histories_in_parallel():
+    async with Call(Providers([Script("A", ["one"])], 1)) as a, Call(
+            Providers([Script("B", ["two"])], 1)) as b:
+        assert await asyncio.gather(turn(a, "alpha"), turn(b, "beta")) == ["one", "two"]
+        assert a.history.messages()[-2].text_content == "alpha"
+        assert b.history.messages()[-2].text_content == "beta"
+        await a.aclose()
+        assert not a.history.items and b.history.messages()[-1].text_content == "two"
