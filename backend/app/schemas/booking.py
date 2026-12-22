@@ -1,12 +1,12 @@
-﻿from datetime import datetime
+﻿from datetime import date, datetime, time
 from decimal import Decimal
 from typing import Annotated
 from uuid import UUID
 
-from pydantic import AfterValidator
+from pydantic import AfterValidator, field_validator
 
 from .availability import Meal, Stay
-from .common import Input, Kind, Label, Output, Phone, Status
+from .common import Count, Input, Kind, Label, Output, Phone, Status
 
 
 def validate_name(value: str) -> str:
@@ -39,3 +39,30 @@ class Reservation(Output):
     end_time: datetime
     total_amount: Decimal
     status: Status
+
+
+class Lookup(Input):
+    customer_phone: Phone
+    booking_type: Kind | None = None
+    status: Status | None = None
+
+
+class Cancel(Input):
+    booking_reference: Label
+    customer_phone: Phone
+
+
+class Modify(Cancel):
+    new_check_in: date | None = None
+    new_check_out: date | None = None
+    new_reservation_date: date | None = None
+    new_reservation_time: time | None = None
+    new_guest_count: Count | None = None
+    new_quantity: Count | None = None
+    new_room_type_id: UUID | None = None
+    new_table_type_id: UUID | None = None
+
+    @field_validator("new_reservation_time")
+    @classmethod
+    def local_time(cls, value: time | None) -> time | None:
+        return Meal.local_time(value) if value is not None else None
