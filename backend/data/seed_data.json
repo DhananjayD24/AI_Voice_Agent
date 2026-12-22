@@ -1,0 +1,168 @@
+{
+  "hotel": {
+    "id": 1,
+    "name": "Sahyadri Valley Resort",
+    "description": "A hillside retreat overlooking the misty Western Ghats, with garden cottages, family suites and a terrace restaurant serving Maharashtrian specialities.",
+    "address": "7 Monsoon Grove Lane, Valley View, Lonavala 410401, India",
+    "city": "Lonavala",
+    "state": "Maharashtra",
+    "contact_number": "+91-00000-00000",
+    "email": "reception@sahyadri.example",
+    "check_in_time": "12:00",
+    "check_out_time": "11:00",
+    "restaurant_opening_time": "08:00",
+    "restaurant_closing_time": "23:00",
+    "amenities": {
+      "pool": "Outdoor, 07:00-19:00, children with adults only",
+      "wifi": "Free throughout the property",
+      "parking": "Free gated parking for guests",
+      "gym": "06:00-21:00, included",
+      "spa": "10:00-19:00 by appointment, charges apply",
+      "breakfast": "Buffet included 08:00-10:30",
+      "room_service": "08:00-22:30",
+      "airport_pickup": "Pune airport, INR 3200 per car. Request 24 hours ahead."
+    },
+    "cancellation_policy": {
+      "room": [
+        {
+          "min_hours_inclusive": 48,
+          "refund_percent": 100
+        },
+        {
+          "min_hours_inclusive": 24,
+          "max_hours_exclusive": 48,
+          "refund_percent": 50
+        },
+        {
+          "max_hours_exclusive": 24,
+          "refund_percent": 0
+        }
+      ],
+      "table": [
+        {
+          "min_hours_inclusive": 2,
+          "action": "free_cancellation"
+        },
+        {
+          "max_hours_exclusive": 2,
+          "action": "contact_reception"
+        }
+      ]
+    },
+    "additional_information": {
+      "currency": "INR",
+      "timezone": "Asia/Kolkata",
+      "table_reservation_fee": 0,
+      "pets": "Service animals only",
+      "children": "Under 6 stay free sharing bedding. All children count towards occupancy.",
+      "extra_guest": "Rollaway bed INR 750 per night within room capacity",
+      "early_check_in": "From 09:00 subject to availability, INR 500",
+      "late_checkout": "Until 14:00 subject to availability, INR 500",
+      "payments": [
+        "UPI",
+        "cash",
+        "Visa",
+        "Mastercard"
+      ],
+      "identification": "Each adult must present a valid government photo ID at check-in.",
+      "nearby_attractions": [
+        "Bhushi Dam",
+        "Karla Caves",
+        "Tiger Point"
+      ],
+      "faq": [
+        {
+          "question": "Can I leave luggage after checkout?",
+          "answer": "Yes, reception stores bags free until 19:00 that day."
+        },
+        {
+          "question": "Are vegetarian meals available?",
+          "answer": "Yes, the restaurant offers vegetarian thalis and Jain meals on request."
+        }
+      ]
+    }
+  },
+  "room_types": [
+    {
+      "name": "Standard Room",
+      "capacity": 2,
+      "rate_per_night": 2000,
+      "total_count": 10,
+      "description": "Quiet courtyard double with a reading nook.",
+      "facilities": [
+        "AC",
+        "Wi-Fi",
+        "Queen bed",
+        "Desk"
+      ]
+    },
+    {
+      "name": "Deluxe Room",
+      "capacity": 3,
+      "rate_per_night": 3500,
+      "total_count": 8,
+      "description": "Valley-facing king room with a furnished balcony.",
+      "facilities": [
+        "AC",
+        "Wi-Fi",
+        "King bed",
+        "Balcony",
+        "Sofa bed"
+      ]
+    },
+    {
+      "name": "Family Suite",
+      "capacity": 5,
+      "rate_per_night": 5500,
+      "total_count": 5,
+      "description": "Two connecting bedrooms with a shared lounge.",
+      "facilities": [
+        "AC",
+        "Wi-Fi",
+        "Two bathrooms",
+        "Lounge",
+        "Mini fridge"
+      ]
+    },
+    {
+      "name": "Luxury Villa",
+      "capacity": 6,
+      "rate_per_night": 9000,
+      "total_count": 3,
+      "description": "Private three-bedroom villa overlooking the forest.",
+      "facilities": [
+        "AC",
+        "Wi-Fi",
+        "Private pool",
+        "Kitchenette",
+        "Dining patio"
+      ]
+    }
+  ],
+  "table_types": [
+    {
+      "name": "Two-seater",
+      "capacity": 2,
+      "total_count": 10,
+      "reservation_duration_minutes": 90
+    },
+    {
+      "name": "Four-seater",
+      "capacity": 4,
+      "total_count": 8,
+      "reservation_duration_minutes": 90
+    },
+    {
+      "name": "Six-seater",
+      "capacity": 6,
+      "total_count": 5,
+      "reservation_duration_minutes": 90
+    },
+    {
+      "name": "Family Table",
+      "capacity": 10,
+      "total_count": 2,
+      "reservation_duration_minutes": 90
+    }
+  ]
+}
