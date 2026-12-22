@@ -5,3 +5,4 @@ asyncpg==0.30.0
 alembic==1.16.5
 pydantic==2.11.7
 pydantic-settings==2.10.1
+tzdata==2026.6; sys_platform == "win32"

@@ -8,7 +8,7 @@ from sqlalchemy.engine import URL, make_url
 class Settings(BaseSettings):
     model_config = SettingsConfigDict(
         env_file=Path(__file__).resolve().parents[2] / ".env",
-        hide_input_in_errors=True,
+        hide_input_in_errors=True, extra="ignore",
     )
     database_url: SecretStr = SecretStr("")
     app_env: str = "development"
