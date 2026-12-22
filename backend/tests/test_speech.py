@@ -1,13 +1,16 @@
+import asyncio
+from unittest.mock import AsyncMock, Mock
 from contextlib import aclosing
 
 import pytest
 from livekit import rtc
-from livekit.agents import vad
+from livekit.agents import APIStatusError, stt, vad
 from livekit.plugins import groq, sarvam, silero
 from pydantic import ValidationError
 
 from app.core.config import Settings
-from app.speech.providers import build_speech
+from app.speech.providers import SpeechModels, build_speech
+from app.speech.recognition import Utterance
 
 
 def config(**overrides):
@@ -41,3 +44,89 @@ def test_configuration_guards():
         config(vad_silence_seconds=-1)
     with pytest.raises(ValueError, match="SARVAM_API_KEY"):
         build_speech(config(sarvam_api_key="", groq_api_key=""))
+
+
+def transcript(text, kind=stt.SpeechEventType.FINAL_TRANSCRIPT):
+    return stt.SpeechEvent(type=kind, alternatives=[stt.SpeechData(language="hi-IN", text=text)])
+
+
+class Stream:
+    def __init__(self):
+        self.events = asyncio.Queue()
+        self.frames = []
+        self.closed = self.ended = False
+
+    def push_frame(self, frame):
+        self.frames.append(frame)
+
+    def end_input(self):
+        self.ended = True
+
+    async def aclose(self):
+        self.closed = True
+
+    async def __aiter__(self):
+        while (item := await self.events.get()) is not None:
+            if isinstance(item, Exception):
+                raise item
+            yield item
+
+
+def setup_stream():
+    stream = Stream()
+    primary = Mock()
+    primary.stream.return_value = stream
+    fallback = AsyncMock()
+    fallback.recognize.return_value = transcript("पूरा वाक्य")
+    models = SpeechModels(Mock(), primary, fallback)
+    events = []
+    turn = Utterance(models, config(stt_timeout_seconds=.05), lambda *args: events.append(args))
+    return turn, stream, fallback, events
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("text", ["My name is Riya, 9876543210", "कल तीन मेहमान आएंगे",
+                                  "28 December को Deluxe Room for 2 guests"])
+async def test_streams_before_endpoint_and_commits_once(text):
+    turn, stream, backup, output = setup_stream()
+    turn.push([silence()])
+    stream.events.put_nowait(transcript("preview", stt.SpeechEventType.INTERIM_TRANSCRIPT))
+    await asyncio.sleep(0)
+    assert stream.frames and not stream.ended and ("partial", "preview") in output
+    for part in [text, text, "please"]:
+        stream.events.put_nowait(transcript(part))
+    stream.events.put_nowait(None)
+    assert await turn.finish([silence()]) == text + " please"
+    assert await turn.finish([silence()]) is None
+    assert stream.closed and sum(k == "final" for k, _ in output) == 1
+    backup.recognize.assert_not_called()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("reason", ["429", "timeout", "empty", "disconnect"])
+async def test_whisper_gets_whole_segment(reason):
+    turn, stream, backup, output = setup_stream()
+    if reason == "429":
+        stream.events.put_nowait(APIStatusError("quota", status_code=429))
+    if reason == "empty":
+        stream.events.put_nowait(None)
+    if reason == "disconnect":
+        stream.events.put_nowait(transcript("incomplete"))
+        stream.events.put_nowait(ConnectionError())
+    segment = [silence(), silence()]
+    turn.push(segment[:1])
+    assert await turn.finish(segment) == "पूरा वाक्य"
+    backup.recognize.assert_awaited_once()
+    assert backup.recognize.await_args.args[0] is segment
+    assert stream.closed and ("provider", "Groq Whisper") in output
+
+
+@pytest.mark.asyncio
+async def test_outage_never_uses_partial(caplog):
+    turn, stream, backup, output = setup_stream()
+    stream.events.put_nowait(transcript("private", stt.SpeechEventType.INTERIM_TRANSCRIPT))
+    stream.events.put_nowait(ConnectionError("private"))
+    backup.recognize.side_effect = ConnectionError("private")
+    assert await turn.finish([silence()]) is None
+    assert not any(key == "final" for key, _ in output)
+    assert "private" not in caplog.text
