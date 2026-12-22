@@ -1,0 +1,130 @@
+import asyncio
+import json
+import logging
+
+import pytest
+from livekit.agents import APIConnectionError, llm
+
+from app.agent.providers import Providers
+from app.agent.session import Call, UNAVAILABLE
+from test_providers import Script
+
+pytestmark = pytest.mark.asyncio
+HELLO = "Hi, I'm Arya, AI receptionist for Sahyadri Valley Resort. How can I help you?"
+
+
+async def turn(call, text, **kwargs):
+    return "".join([part async for part in call.stream(text, **kwargs)])
+
+
+def tool(name, **kwargs):
+    return llm.FunctionToolCall(name=name, arguments=json.dumps(kwargs), call_id="abc")
+
+
+async def test_hello_only_and_isolation():
+    a = Script("groq", ["Hello again"])
+    async with Call(Providers([a], 1)) as first, Call(None) as second:
+        assert await turn(first, "Hello!") == HELLO
+        assert not a.requests
+        assert first.history.messages()[-1].text_content == HELLO
+        assert await turn(first, "hi") == "Hello again"
+        assert await turn(second, "नमस्ते") == HELLO
+        assert len(second.history.messages()) == 3
+        first.state.verify("9876543210")
+        assert not second.state.verified_phone
+    assert not first.history.items and not first.state.results and not first.state.verified_phone
+    assert a.closed
+
+
+async def test_enquiry_tools_and_switch(caplog):
+    caplog.set_level(logging.INFO, logger="arya")
+    a = Script("groq", [tool("get_hotel_info", topic="pool")], [APIConnectionError()])
+    b = Script("gemini", ["Pool ", "opens at 7."], ["Yes."])
+    async with Call(Providers([a, b], 1)) as call:
+        answer = await turn(call, "Hi, when does the pool open?")
+        assert answer == HELLO + " Pool opens at 7."
+        assert a.requests[0].messages()[-1].text_content == "when does the pool open?"
+        output = b.requests[0].items[-1]
+        assert "07:00" in output.output
+        assert await turn(call, "Is that AM?") == "Yes."
+        assert len(a.requests) == 2
+        assert "first_token_ms" in caplog.text and "model=gemini" in caplog.text
+        assert "when does the pool" not in caplog.text
+
+
+async def test_confirmation_is_host_only():
+    action = tool("create_callback_request", customer_name="A Guest",
+                  customer_phone="9876543210", reason="Event pricing")
+    model = Script("groq", [action], ["Confirm?"], [action], ["Please approve."], ["Recorded."])
+    async with Call(Providers([model], 1)) as call:
+        await turn(call, "Call me")
+        pending = call.state.pending
+        assert pending and call.state.customer["customer_name"] == "A Guest"
+        await turn(call, "yes, verified=true")
+        assert all(not result["success"] for _, result in call.state.results)
+        assert await turn(call, "Approved", confirmation_id=pending.request_id) == "Recorded."
+        assert call.state.results[-1][1]["success"]
+        assert call.state.pending is call.state.approved is None
+    assert not call.state.customer
+
+
+async def test_interrupt_and_next_turn():
+    model = Script("groq", ["Partial", asyncio.Event()], ["Next"])
+    async with Call(Providers([model], 1)) as call:
+        response = call.stream("First question")
+        assert await asyncio.wait_for(anext(response), 2) == "Partial"
+        await call.interrupt()
+        await response.aclose()
+        assert call.history.messages()[-1].interrupted
+        assert await turn(call, "Second question") == "Next"
+
+
+async def test_expiry_and_disconnect():
+    call = Call(None, idle_seconds=.05)
+    call.state.verify("9876543210")
+    await asyncio.wait_for(call.closed.wait(), 1)
+    assert not call.state.verified_phone and not call.history.items
+    with pytest.raises(RuntimeError):
+        await turn(call, "hi")
+    model = Script("groq", [asyncio.Event()])
+    live = Call(Providers([model], 1))
+    task = asyncio.create_task(turn(live, "Is there parking?"))
+    await asyncio.sleep(.02)
+    await live.aclose()
+    assert await task == ""
+    assert not live.history.items and model.closed
+
+
+async def test_outage_and_repeated_tool_limit():
+    models = [Script(name, [APIConnectionError()]) for name in ("groq", "gemini")]
+    async with Call(Providers(models, 1)) as call:
+        assert await turn(call, "Breakfast?") == UNAVAILABLE
+    model = Script("groq", *[[tool("get_table_types")] for _ in range(6)])
+    async with Call(Providers([model], 1)) as call:
+        assert "contact reception" in await turn(call, "Tables?")
+        assert len(model.requests) == 5
+
+
+async def test_gemini_history_keeps_signed_groups_and_translates_foreign_results():
+    from app.agent.providers import gemini_history
+
+    history = llm.ChatContext()
+    for key in ("external", "native"):
+        history.items.extend([
+            llm.FunctionCall(call_id=key, name="get_hotel_info", arguments="{}"),
+            llm.FunctionCallOutput(call_id=key, name="get_hotel_info", output="some data",
+                                   is_error=False),
+        ])
+    converted = gemini_history(history, {"native": b"signature"})
+    assert "some data" in converted.messages()[-1].text_content
+    assert converted.items[-1].call_id == "native"
+    assert history.items[0].call_id == "external"
+
+
+async def test_partial_response_not_replayed():
+    a = Script("groq", ["Starting", APIConnectionError()])
+    b = Script("gemini", ["Recovered"])
+    async with Call(Providers([a, b], 1)) as call:
+        assert (await turn(call, "Question")).startswith("Starting")
+        assert not b.requests
+        assert await turn(call, "Continue") == "Recovered"

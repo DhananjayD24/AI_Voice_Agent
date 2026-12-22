@@ -1,0 +1,214 @@
+"""Transport-independent, cancellable text turns. One Call per connection."""
+import asyncio
+import json
+import logging
+import re
+from collections.abc import AsyncIterator, Callable
+from contextlib import suppress
+from time import perf_counter
+from uuid import UUID, uuid4
+
+from livekit.agents import llm
+
+from app.core.config import settings
+from .prompt import instructions
+from .providers import Providers, build_providers
+from .tools import CallTools
+
+log = logging.getLogger("arya.call")
+HELLO = re.compile(r"^(?:hello+|hi+|hey|namaste|नमस्ते|हेलो|हैलो)(?=$|[\s,.!?।:;-])[\s,.!?।:;-]*", re.I)
+UNAVAILABLE = "I'm having trouble connecting. Please try again shortly."
+MAX_ROUNDS = 5
+MAX_CALLS = 8
+
+
+class Call:
+    """Own one history, provider selection, tool state and idle timer."""
+
+    def __init__(self, providers: Providers | None, idle_seconds: float | None = None):
+        self.providers = providers
+        self.history = llm.ChatContext()
+        self.history.add_message(role="system", content=instructions())
+        self.state = CallTools()
+        self.registry = self.state.registry()
+        self.idle = idle_seconds if idle_seconds is not None else settings.call_idle_seconds
+        self.closed = asyncio.Event()
+        self._active: asyncio.Task | None = None
+        self._timer: asyncio.TimerHandle | None = None
+        self._first = True
+        self._arm()
+
+    @classmethod
+    def start(cls) -> "Call":
+        return cls(build_providers(settings))
+
+    async def __aenter__(self) -> "Call":
+        return self
+
+    async def __aexit__(self, *exc: object) -> None:
+        await self.aclose()
+
+    def _arm(self) -> None:
+        if self._timer:
+            self._timer.cancel()
+        if not self.closed.is_set():
+            self._timer = asyncio.get_running_loop().call_later(
+                self.idle, lambda: asyncio.create_task(self.aclose())
+            )
+
+    async def interrupt(self) -> None:
+        """Stop only the current response. Keep completed tool results."""
+        task = self._active
+        if task and not task.done():
+            task.cancel()
+            with suppress(asyncio.CancelledError):
+                await task
+
+    async def aclose(self) -> None:
+        """Disconnect hook, also used by context exit and idle expiry."""
+        if self.closed.is_set():
+            return
+        self.closed.set()
+        if self._timer:
+            self._timer.cancel()
+        await self.interrupt()
+        self.history.items.clear()
+        self.state.clear()
+        self.registry.clear()
+        if self.providers:
+            await self.providers.aclose()
+            self.providers = None
+
+    async def stream(self, text: str, *, confirmation_id: UUID | None = None) -> AsyncIterator[str]:
+        """Stream one turn. Only a trusted host may supply a reviewed confirmation ID."""
+        if self.closed.is_set():
+            raise RuntimeError("Call ended")
+        if self._active and not self._active.done():
+            raise RuntimeError("Interrupt the previous response first")
+        text = text.strip()
+        if not text:
+            return
+        self.state.approved = None
+        if confirmation_id is not None:
+            self.state.approve(confirmation_id)
+        if self._timer:
+            self._timer.cancel()
+        queue = asyncio.Queue()
+        task = asyncio.create_task(self._turn(text, queue.put_nowait))
+        self._active = task
+        def finished(done: asyncio.Task) -> None:
+            queue.put_nowait(None)
+            if self._active is done:
+                self._arm()
+
+        task.add_done_callback(finished)
+        try:
+            while (part := await queue.get()) is not None:
+                if task.cancelled() or self.closed.is_set():
+                    break
+                yield part
+        finally:
+            if self._active is task:
+                await self.interrupt()
+                self._active = None
+                self._arm()
+
+    async def _execute(self, call: llm.FunctionToolCall, group: str) -> None:
+        result = await self.state.invoke(self.registry, call.name, call.arguments)
+        self.history.items.extend([
+            llm.FunctionCall(name=call.name, call_id=call.call_id, arguments=call.arguments,
+                             group_id=group, extra=call.extra or {}),
+            llm.FunctionCallOutput(name=call.name, call_id=call.call_id,
+                                   output=json.dumps(result, ensure_ascii=False),
+                                   is_error=not result["success"]),
+        ])
+
+    async def _turn(self, text: str, send: Callable[[str], None]) -> None:
+        started = perf_counter()
+        first = True
+        action_result = None
+
+        def emit(part: str) -> None:
+            nonlocal first
+            if first:
+                log.info("first_token_ms=%.1f", (perf_counter() - started) * 1000)
+                first = False
+            send(part)
+
+        def reply(message: str) -> None:
+            self.history.add_message(role="assistant", content=message)
+            emit(message)
+
+        try:
+            greeting = HELLO.match(text) if self._first else None
+            self._first = False
+            if greeting:
+                self.history.add_message(role="user", content=greeting.group().strip())
+                info = await self.state.invoke(self.registry, "get_hotel_info", '{"topic":"name"}')
+                name = info["data"].get("name")
+                if name:
+                    reply(f"Hi, I'm Arya, AI receptionist for {name}. How can I help you?")
+                else:
+                    reply("Hi, I'm Arya. How can I help you?")
+                text = text[greeting.end():].strip()
+                if not text:
+                    return
+                emit(" ")
+            self.history.add_message(role="user", content=text)
+            if action := self.state.approved:
+                # Execute the exact reviewed operation, never model-reconstructed arguments.
+                await self._execute(llm.FunctionToolCall(
+                    name=action.name, arguments=action.request.model_dump_json(),
+                    call_id=uuid4().hex), uuid4().hex)
+                action_result = self.state.results[-1][1]
+                if not self.providers:
+                    reply(action_result["message"])
+                    return
+            if not self.providers:
+                reply(UNAVAILABLE)
+                return
+            calls_left = MAX_CALLS
+            for _ in range(MAX_ROUNDS):
+                calls = []
+                chunks = []
+                complete = False
+                try:
+                    async with asyncio.timeout(self.providers.timeout * len(self.providers.models) + 15):
+                        async with self.providers.chat(
+                            chat_ctx=self.history.copy(), tools=list(self.registry.values())
+                        ) as stream:
+                            async for chunk in stream:
+                                if delta := chunk.delta:
+                                    if delta.content:
+                                        chunks.append(delta.content)
+                                        emit(delta.content)
+                                    calls.extend(delta.tool_calls)
+                    complete = True
+                finally:
+                    if chunks:
+                        self.history.add_message(role="assistant", content="".join(chunks),
+                                                 interrupted=not complete)
+                log.info("response_provider model=%s", self.providers.model)
+                if not calls:
+                    if not chunks:
+                        reply(UNAVAILABLE)
+                    return
+                if len(calls) > calls_left:
+                    break
+                calls_left -= len(calls)
+                group = uuid4().hex
+                for call in calls:
+                    await self._execute(call, group)
+            reply("I couldn't finish that request. Please contact reception.")
+        except asyncio.CancelledError:
+            log.info("response_interrupted")
+            raise
+        except Exception:
+            log.warning("response_unavailable")
+            if action_result:
+                reply(action_result["message"])
+            else:
+                reply(UNAVAILABLE)
+        finally:
+            self.state.approved = None
+            log.info("turn_ms=%.1f", (perf_counter() - started) * 1000)

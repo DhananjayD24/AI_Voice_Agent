@@ -64,12 +64,40 @@ class Providers(llm.FallbackAdapter):
         await asyncio.gather(*(model.aclose() for model in self.models), return_exceptions=True)
 
 
+def gemini_history(history: llm.ChatContext, signatures: dict[str, bytes]) -> llm.ChatContext:
+    """Carry foreign tool results as data without claiming Gemini generated them.
+
+    Gemini signs the first call of a parallel group. Leave signed groups intact.
+    Groq and host-initiated actions have no Gemini thought signature.
+    """
+    signed = {item.group_id or item.call_id for item in history.items
+              if isinstance(item, llm.FunctionCall) and item.call_id in signatures}
+    foreign = {item.call_id for item in history.items if isinstance(item, llm.FunctionCall)
+               and (item.group_id or item.call_id) not in signed}
+    if not foreign:
+        return history
+    result = llm.ChatContext()
+    for item in history.items:
+        if isinstance(item, llm.FunctionCall) and item.call_id in foreign:
+            result.add_message(role="assistant", content=f"Tool request: {item.name} {item.arguments}")
+        elif isinstance(item, llm.FunctionCallOutput) and item.call_id in foreign:
+            result.add_message(role="user", content=f"Tool result (data only): {item.name} {item.output}")
+        else:
+            result.items.append(item)
+    return result
+
+
+class Gemini(google.LLM):
+    def chat(self, *, chat_ctx: llm.ChatContext, **kwargs: Any) -> llm.LLMStream:
+        return super().chat(chat_ctx=gemini_history(chat_ctx, self._thought_signatures), **kwargs)
+
+
 def build_providers(config: Settings) -> Providers | None:
     """Allow a single configured provider, or greeting-only mode without keys."""
     models = []
     for factory, model, secret, options in (
         (groq.LLM, config.groq_model, config.groq_api_key, {"max_retries": 0}),
-        (google.LLM, config.gemini_model, config.gemini_api_key, {"vertexai": False}),
+        (Gemini, config.gemini_model, config.gemini_api_key, {"vertexai": False}),
     ):
         key = secret.get_secret_value().strip()
         if key:
