@@ -178,12 +178,17 @@ class Call:
                 calls = []
                 chunks = []
                 complete = False
+                requested = perf_counter()
                 try:
                     async with asyncio.timeout(self.providers.timeout * len(self.providers.models) + 15):
                         async with self.providers.chat(
                             chat_ctx=self.history.copy(), tools=list(self.registry.values())
                         ) as stream:
                             async for chunk in stream:
+                                if chunk.has_response() and not chunks and not calls:
+                                    log.info("llm_first_event_ms=%.1f model=%s",
+                                             (perf_counter() - requested) * 1000,
+                                             self.providers.model)
                                 if delta := chunk.delta:
                                     if delta.content:
                                         chunks.append(delta.content)

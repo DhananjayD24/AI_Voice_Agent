@@ -170,3 +170,46 @@ async def test_real_sarvam_stream_over_loopback(monkeypatch):
         finally:
             await turn.aclose()
             await models.aclose()
+
+
+@pytest.mark.asyncio
+async def test_real_whisper_request_preserves_audio_and_auto_language():
+    from aiohttp import web
+    from aiohttp.test_utils import TestServer
+
+    received = []
+
+    async def transcribe(request):
+        form = await request.post()
+        received.append((form["model"], form["file"].file.read(), form.get("language")))
+        return web.json_response({"text": "Ravi 9876543210, 2 rooms कल"})
+
+    app = web.Application()
+    app.router.add_post("/v1/audio/transcriptions", transcribe)
+    async with TestServer(app) as server:
+        backup = groq.STT(api_key="test", base_url=str(server.make_url("/v1")),
+                          detect_language=True, model="whisper-large-v3-turbo")
+        models = SpeechModels(Mock(), None, backup)
+        turn = Utterance(models, config(), lambda *_: None)
+        try:
+            frames = [silence(2400), silence(3200)]
+            assert await turn.finish(frames) == "Ravi 9876543210, 2 rooms कल"
+            model, wav, language = received[0]
+            assert model == "whisper-large-v3-turbo"
+            assert wav == rtc.combine_audio_frames(frames).to_wav_bytes()
+            assert language is None
+        finally:
+            await models.aclose()
+
+
+@pytest.mark.asyncio
+async def test_cancel_during_flush_does_not_replay_audio():
+    turn, stream, backup, _ = setup_stream()
+    task = asyncio.create_task(turn.finish([silence()]))
+    await asyncio.sleep(0)
+    assert stream.ended
+    task.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await task
+    assert stream.closed
+    backup.recognize.assert_not_called()

@@ -48,6 +48,7 @@ async def test_enquiry_tools_and_switch(caplog):
         assert "07:00" in output.output
         assert await turn(call, "Is that AM?") == "Yes."
         assert len(a.requests) == 2
+        assert "llm_first_event_ms" in caplog.text
         assert "first_token_ms" in caplog.text and "model=gemini" in caplog.text
         assert "when does the pool" not in caplog.text
 
