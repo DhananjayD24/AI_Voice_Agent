@@ -1,0 +1,15 @@
+# Optional transport suite. No host ports and no external network.
+services:
+  media:
+    image: livekit/livekit-server@sha256:d5156d09b1053fd51a11d4cb568031185813044ea6a93a19363705fa270b1b3c
+    command: ["--bind", "0.0.0.0"]
+    environment:
+      LIVEKIT_KEYS: "testroom: ${RTC_TEST_SECRET:?set an ephemeral RTC_TEST_SECRET}"
+    networks: [isolated]
+  suite:
+    depends_on:
+      media:
+        condition: service_started
+    environment:
+      RTC_TEST_SECRET: ${RTC_TEST_SECRET:?set an ephemeral RTC_TEST_SECRET}
+    command: ["sh", "-ec", "alembic upgrade head && python -m pytest -q -p no:cacheprovider --tb=short tests/rtc_smoke.py"]
