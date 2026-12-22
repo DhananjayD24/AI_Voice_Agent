@@ -1,4 +1,5 @@
 from pathlib import Path
+from typing import Literal
 
 from pydantic import Field, SecretStr
 from pydantic_settings import BaseSettings, SettingsConfigDict
@@ -20,6 +21,19 @@ class Settings(BaseSettings):
     gemini_model: str = "gemini-3.8-flash"
     llm_timeout_seconds: float = Field(default=8, gt=0, le=120)
     call_idle_seconds: float = Field(default=300, gt=0)
+
+    sarvam_api_key: SecretStr = SecretStr("")
+    sarvam_stt_model: Literal["saaras:v3", "saaras:v4"] = "saaras:v4"
+    sarvam_stt_language: Literal["unknown", "en-IN", "hi-IN"] = "unknown"
+    sarvam_stt_mode: Literal["codemix", "transcribe", "verbatim", "translit"] = "codemix"
+    stt_keyterms: str = ""
+    stt_timeout_seconds: float = Field(default=5, gt=0, le=60)
+    stt_fallback_seconds: float = Field(default=10, gt=0, le=60)
+    vad_silence_seconds: float = Field(default=0.85, ge=0.2, le=5)
+    vad_min_speech_seconds: float = Field(default=0.14, ge=0.05, le=1)
+    livekit_url: str = ""
+    livekit_api_key: SecretStr = SecretStr("")
+    livekit_api_secret: SecretStr = SecretStr("")
 
     def postgres_url(self) -> URL:
         try:

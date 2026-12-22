@@ -6,4 +6,4 @@ alembic==1.16.5
 pydantic==2.12.5
 pydantic-settings==2.10.1
 tzdata==2026.6; sys_platform == "win32"
-livekit-agents[groq,google]==1.9.6
+livekit-agents[groq,google,sarvam,silero]==1.9.6
