@@ -1,4 +1,4 @@
-﻿import os
+import os
 from datetime import datetime, timedelta
 
 import pytest
@@ -19,7 +19,7 @@ def day():
 @pytest_asyncio.fixture(autouse=True)
 async def isolated_db(request, day):
     """Use only the disposable Compose database. Never load the developer's URL."""
-    if request.module.__name__.endswith("test_foundation"):
+    if request.module.__name__.endswith(("test_foundation", "test_providers", "test_agent")):
         yield
         return
     if os.getenv("DATABASE_URL") != "postgresql://postgres@pg/tools_test" or os.getenv("APP_ENV") != "test":

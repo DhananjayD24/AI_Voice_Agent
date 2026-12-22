@@ -1,0 +1,80 @@
+"""Per-call LiveKit models. No background replay of customer conversations."""
+import asyncio
+import logging
+from contextvars import ContextVar
+from typing import Any
+
+from livekit.agents import APIConnectOptions, llm
+from livekit.agents.llm.fallback_adapter import FallbackLLMStream
+from livekit.plugins import google, groq
+
+from app.core.config import Settings
+
+log = logging.getLogger("arya.providers")
+_in_request = ContextVar("arya_request", default=False)
+
+
+def _safe_record(record: logging.LogRecord) -> bool:
+    # SDK exception bodies and partial-output fields can contain customer text.
+    return not _in_request.get()
+
+
+for name in ("livekit.agents", "livekit.plugins.google", "livekit.plugins.openai",
+             "livekit.plugins.groq", "openai._base_client", "google_genai.models"):
+    logging.getLogger(name).addFilter(_safe_record)
+
+
+class _CallStream(FallbackLLMStream):
+    """LiveKit 1.9.6 normally probes recovery with a copy of the entire prompt."""
+
+    def _try_recovery(self, llm: llm.LLM) -> None:
+        # Allow selection on the next failure. Sticky ordering still favors the
+        # last success. Do not issue background requests after a call ends.
+        adapter = self._fallback_adapter
+        adapter._status[adapter._llm_instances.index(llm)].available = True
+
+
+class Providers(llm.FallbackAdapter):
+    """A sticky adapter owned by one call, with at most one try per model."""
+
+    def __init__(self, models: list[llm.LLM], timeout: float):
+        super().__init__(models, sticky=True, max_retry_per_llm=0,
+                         attempt_timeout=timeout, first_token_timeout=timeout,
+                         retry_on_chunk_sent=False)
+        self.models = models
+        self.timeout = timeout
+        self.on("llm_availability_changed", self._availability)
+
+    def _availability(self, event: Any) -> None:
+        if not event.available:
+            log.warning("provider_failed model=%s next=%s", event.llm.model, self.model)
+
+    def chat(self, *, chat_ctx: llm.ChatContext, tools: list[llm.Tool] | None = None,
+             **kwargs: Any) -> llm.LLMStream:
+        kwargs.setdefault("conn_options", APIConnectOptions(max_retry=0, timeout=self.timeout))
+        token = _in_request.set(True)
+        try:
+            # LiveKit starts the stream's asyncio tasks during construction.
+            return _CallStream(self, chat_ctx=chat_ctx, tools=tools or [], **kwargs)
+        finally:
+            _in_request.reset(token)
+
+    async def aclose(self) -> None:
+        await super().aclose()
+        await asyncio.gather(*(model.aclose() for model in self.models), return_exceptions=True)
+
+
+def build_providers(config: Settings) -> Providers | None:
+    """Allow a single configured provider, or greeting-only mode without keys."""
+    models = []
+    for factory, model, secret, options in (
+        (groq.LLM, config.groq_model, config.groq_api_key, {"max_retries": 0}),
+        (google.LLM, config.gemini_model, config.gemini_api_key, {"vertexai": False}),
+    ):
+        key = secret.get_secret_value().strip()
+        if key:
+            try:
+                models.append(factory(api_key=key, model=model, **options))
+            except Exception:
+                log.warning("provider_initialization_failed model=%s", model)
+    return Providers(models, config.llm_timeout_seconds) if models else None
