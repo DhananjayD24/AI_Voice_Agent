@@ -30,7 +30,11 @@ export default function Home(){
     const update = ()=>setDate(new Date().toLocaleDateString("en-GB",{timeZone:"Asia/Kolkata",weekday:"short",day:"numeric",month:"short",year:"numeric"}));
     update();
     const id = setInterval(update,60000);
-    return ()=>clearInterval(id);
+    const refreshHotel = setInterval(load, 7 * 60 * 1000);
+    return ()=>{
+      clearInterval(id);
+      clearInterval(refreshHotel);
+    };
   },[]);
   return <>
     <aside>

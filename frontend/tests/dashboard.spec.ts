@@ -1,5 +1,23 @@
 import { test, expect } from "@playwright/test";
 
+test("dashboard refreshes hotel data every seven minutes", async ({page})=>{
+  await page.clock.install();
+  let requests = 0;
+  await page.route("**/api/hotel", route => route.fulfill({
+    json: {hotel: {name: "Hotel " + ++requests, city: "Pune", state: "Maharashtra"}}
+  }));
+  await page.goto("/");
+  const name = page.locator(".property strong");
+  await expect(name).toBeVisible();
+  const initial = requests;
+  await page.clock.fastForward(6 * 60 * 1000);
+  expect(requests).toBe(initial);
+  await page.clock.fastForward(60 * 1000);
+  await expect(name).toHaveText("Hotel " + (initial + 1));
+  await page.clock.fastForward(7 * 60 * 1000);
+  await expect(name).toHaveText("Hotel " + (initial + 2));
+});
+
 test("property data, mobile layout and private views",async ({page})=>{
   await page.goto("/");
   await expect(page.getByRole("button",{name:"Start Call"})).toBeVisible();
