@@ -1,13 +1,73 @@
 # Hotel Voice Agent
 
-Backend foundation for a single fictional property, Sahyadri Valley Resort.
-FastAPI has no routes in this phase. A 404 at the root is expected.
+Arya is a multilingual receptionist for one hotel. The Next.js dashboard uses
+LiveKit for two-way audio and FastAPI for property details and staff records.
 
-## Microphone input and text replies
+## Start on localhost
+
+1. Install Docker Desktop with Compose 2.30+ and use a migrated external
+   PostgreSQL database. For a fresh installation see the database section below.
+2. If `backend/.env` does not exist, copy `backend/.env.example` there.
+   Configure `DATABASE_URL` and optionally `DOCKER_DATABASE_URL` for an
+   alternative route to the same database from containers. A Supabase session
+   pooler can help with IPv4. No Compose service migrates or seeds automatically.
+3. Set `SARVAM_API_KEY`, `GROQ_API_KEY`, `GEMINI_API_KEY`, and the
+   `LIVEKIT_URL` (wss), `LIVEKIT_API_KEY` and `LIVEKIT_API_SECRET` from
+   one LiveKit project. Use the same `LIVEKIT_AGENT_NAME` on API and worker.
+   Set `DASHBOARD_KEY` to a long random secret for staff. Leave it blank
+   to deny all staff access. Use unquoted values and keep the file private.
+4. From the repository root run `docker compose up --build`. Open
+   [the dashboard](http://localhost:3000) when all three services are running.
+   The browser handles the microphone on Windows. No container device mapping
+   is needed. Use headphones, allow microphone access, click **Start Call** and
+   say “Hello” when Listening appears. Ask about room rates, interrupt Arya,
+   try mute and end the call. A new call starts with a fresh transcript.
+5. Open Hotel Overview for property data. Enter the staff key in Bookings
+   or Callback Requests. The key stays in page memory until locked or reloaded.
+   Staff views refresh every 15 seconds and on demand. Times use IST.
+   The browser does not issue trusted identity or approval claims. Spoken
+   instructions cannot authorize protected operations. See the trusted host
+   requirements below before enabling real guest writes.
+6. Use `docker compose down` to stop. The external database is unaffected.
+
+The Next.js server proxies four same-origin API paths to the internal API.
+The frontend image receives no provider secrets. The API issues a five-minute
+join token for a new microphone-only caller and dispatches Arya to that room.
+The grant lifetime limits joining. The idle timer controls session expiry.
+Loopback ports and a shared staff key are for local use. Before public
+deployment add TLS, individual staff authentication, a gateway with call
+abuse limits, and redaction of search parameters and authorization headers.
+Keep the worker and API private. Use synthetic customer details for testing.
+
+### Speech output
+
+The worker feeds completed phrases to the official Sarvam streaming plugin
+while generation continues. The default voice is Simran on Bulbul v3.
+Configure `SARVAM_TTS_MODEL`, `SARVAM_TTS_VOICE`, `SARVAM_TTS_PACE`,
+optional `SARVAM_TTS_DICTIONARY_ID` for custom pronunciation and
+`SARVAM_TTS_LANGUAGE` (auto uses script and common Hindi words, or choose
+hi-IN or en-IN). `TTS_TIMEOUT_SECONDS` bounds each audio wait. A transient
+failure before audio gets one retry. The transcript remains available on
+failure. Speech onset clears queued audio. Worker metrics include
+`tts_first_audio_ms` and `endpoint_to_audio_ms` up to the first audio frame
+before network transport. Reply text goes to Sarvam for synthesis.
+
+### Frontend development and tests
+
+With Node 22 and the API on port 8000, run `npm ci` then `npm run dev` in
+`frontend` with the Compose frontend stopped. Run `npm run build` for a
+production check. To test the running site from that directory install
+Chromium with `npx playwright install chromium` or set `CHROME_PATH` to a
+local Chrome executable. Run `npm test`. Optionally supply `DASHBOARD_KEY`
+in the test process environment for read-only staff checks and `TEST_ROOM=1`
+to join a real LiveKit room with a silent virtual microphone. Keep test
+artifacts private.
+
+## Microphone input and spoken replies
 
 Use an existing migrated development database. Speech and text use the same
 `Call`, history, twelve tools, confirmation checks and sticky LLM selection.
-No speech synthesis or browser UI is required. The terminal shows transcripts,
+The console can run without the dashboard. The terminal shows transcripts,
 so use test details and do not record or share terminal output containing guest data.
 Speech is sent to the configured STT provider. If Sarvam fails, the same audio
 can go to Groq. Subsequent model turns can also use provider quota.
@@ -33,8 +93,7 @@ using an ID from the list. The pinned SDK includes this Python console command.
 It is deprecated upstream. The current [LiveKit CLI](https://docs.livekit.io/reference/developer-tools/livekit-cli/agent/)
 also supports `lk agent console agent.py` from the activated environment.
 The console uses local audio I/O without a room or LiveKit Cloud credentials.
-Keep an output device available for the Python console even though Arya emits
-only text. Stop with Ctrl+C. For typing instead, run `& $python -m scripts.chat`.
+Keep an output device available for spoken replies. Stop with Ctrl+C. For typing instead, run `& $python -m scripts.chat`.
 
 ### Speech settings
 
@@ -80,14 +139,12 @@ server. Use a database endpoint reachable from the container. From the
 repository root, run the worker for a dedicated one-caller room.
 
 ```sh
-docker compose --profile voice up --build voice
+docker compose up --build voice
 ```
 
-The room worker subscribes to audio, links the first caller, and sends text
-chunks to that identity on the LiveKit data stream topic `arya.response`.
-It closes the session on disconnect or call expiry. It does not publish audio.
-The console prints locally instead. No server keys are needed for the isolated
-transport test below.
+The worker links to the caller, publishes speech and targets transcript and
+state packets to that identity on `arya.events`. It closes the session on
+disconnect or expiry. No hosted keys are needed for the isolated test below.
 
 ### Offline speech and WebRTC verification
 

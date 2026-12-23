@@ -1,6 +1,8 @@
 services:
   backend:
     build: ./backend
+    environment:
+      USE_DOCKER_DATABASE: "true"
     env_file:
       - path: ./backend/.env
         format: raw
@@ -8,11 +10,18 @@ services:
       - "127.0.0.1:8000:8000"
 
   voice:
-    profiles: ["voice"]
     build: ./backend
+    environment:
+      USE_DOCKER_DATABASE: "true"
     init: true
     env_file:
       - path: ./backend/.env
         format: raw
     command: ["python", "-m", "livekit.agents", "start", "agent.py"]
     stop_grace_period: 30s
+
+  frontend:
+    build: ./frontend
+    depends_on: [backend]
+    ports:
+      - "127.0.0.1:3000:3000"
