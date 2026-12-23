@@ -10,7 +10,7 @@ from livekit.agents import vad
 from app.agent.review import decision
 from app.agent.session import Call
 from app.core.config import Settings
-from .closing import farewell
+from .closing import farewell, signed_off
 from .providers import SpeechModels
 from .recognition import Report, Utterance
 
@@ -21,6 +21,7 @@ class VoiceInput:
         self.models = models
         self.config = config
         self.report = report
+        self.closing = False
         self._generation = 0
         self._consent = None
         self._results: asyncio.Queue[tuple[int, asyncio.Task] | None] = asyncio.Queue()
@@ -41,15 +42,17 @@ class VoiceInput:
             message = " ".join(pending)
             pending.clear()
             if goodbye := farewell(message):
+                self.closing = True
                 self.report("farewell", "")
                 self.report("response", goodbye)
                 self.report("response_end", "")
-                continue
+                return
             started = perf_counter()
             first = True
             consent, self._consent = self._consent, None
             if decision(message) != "approve":
                 consent = None
+            ending = ""
             async with aclosing(self.call.stream(message, confirmation_id=consent)) as parts:
                 async for part in parts:
                     if generation != self._generation:
@@ -57,8 +60,14 @@ class VoiceInput:
                     if first:
                         self.report("latency", f"final to first text: {(perf_counter()-started)*1000:.0f} ms")
                         first = False
+                    ending = (ending + part)[-512:]
                     self.report("response", part)
+            if generation == self._generation and not self.call.review and signed_off(ending):
+                self.closing = True
+                self.report("farewell", "")
             self.report("response_end", "")
+            if self.closing:
+                return
 
     async def run(self, audio: AsyncIterable[rtc.AudioFrame]) -> None:
         """Feed Silero continuously. Its onset includes pre-roll and its end has the full clip."""
@@ -74,6 +83,8 @@ class VoiceInput:
                 tasks.create_task(self._respond())
                 try:
                     async for event in detector:
+                        if self.closing:
+                            continue
                         if event.type == vad.VADEventType.START_OF_SPEECH and active is None:
                             self._generation += 1
                             self._consent = self.call.played_review

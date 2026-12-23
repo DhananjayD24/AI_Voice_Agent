@@ -95,3 +95,42 @@ async def test_voice_barge_in_preserves_history_and_stops_old_stream():
         assert model.requests[1].messages()[-1].text_content == "दूसरा सवाल"
         assert detector.closed
     assert model.closed and not call.history.items
+
+
+@pytest.mark.parametrize("message", ["Byeee! Have a nice day.", "बाय बाय", "I'm all set now"])
+async def test_greeting_during_farewell_cannot_restart_call(message):
+    detector = Detector()
+    models = SpeechModels(Mock(stream=lambda: detector), None, AsyncMock())
+    models.fallback.recognize.side_effect = [transcript(message), transcript("Hi")]
+    model = Script("groq", ["Bye", "ee, have a nice day!"])
+    events = []
+    closing = asyncio.Event()
+
+    def report(kind, value):
+        events.append(kind)
+        if kind == "farewell":
+            closing.set()
+
+    async def audio():
+        for _ in range(2):
+            detector.emit(vad.VADEventType.START_OF_SPEECH)
+            detector.emit(vad.VADEventType.END_OF_SPEECH)
+            await closing.wait()
+        yield silence()
+
+    async with Call(Providers([model], 2)) as call:
+        pipeline = VoiceInput(call, models, config(), report)
+        await asyncio.wait_for(pipeline.run(audio()), 3)
+        assert pipeline.closing
+        assert events.count("farewell") == events.count("response_end") == 1
+        assert models.fallback.recognize.await_count == 1
+        assert len(model.requests) == int(message == "I'm all set now")
+
+
+async def test_signoff_requires_terminal_farewell():
+    from app.speech.closing import signed_off
+    assert signed_off("Thank you for calling. Goodbye!")
+    assert signed_off("धन्यवाद। आपका दिन शुभ हो।")
+    assert not signed_off("You can say goodbye.")
+    assert not signed_off("Bye, did you want to book a room?")
+    assert not signed_off("Thank you!")

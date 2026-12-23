@@ -53,7 +53,7 @@ async def entrypoint(ctx: JobContext) -> None:
         if console:
             console_report(kind, value)
         elif kind in {"ready", "speech", "partial", "final", "response", "response_end",
-                      "speaking", "playback_end", "audio_error", "error"}:
+                      "speaking", "farewell", "playback_end", "audio_error", "error"}:
             replies.put_nowait((kind, value))
 
     if not console:

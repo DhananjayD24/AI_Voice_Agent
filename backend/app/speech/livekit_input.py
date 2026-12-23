@@ -70,24 +70,26 @@ async def run_input(pipeline: VoiceInput, room: rtc.Room, identity: str | None) 
             await session.start(agent=Receptionist(pipeline), room=room,
                                 room_options=room_options(identity), record=False)
         report = pipeline.report
-        closing = False
+        close_timer = None
 
         def playback_event(kind: str, value: str) -> None:
             report(kind, value)
             if kind == "played" and pipeline.call.review:
                 pipeline.call.played_review = pipeline.call.review.request_id
-            if kind == "playback_end" and closing:
+            if kind == "playback_end" and pipeline.closing:
                 disconnected.set()
 
         player = Playback(pipeline.config, session.output.audio, playback_event)
 
         def route(kind: str, value: str) -> None:
-            nonlocal closing
+            nonlocal close_timer
             if kind == "farewell":
-                closing = True
+                report("farewell", "")
+                # Bound teardown even if the TTS stream or output device stalls.
+                close_timer = asyncio.get_running_loop().call_later(12, disconnected.set)
+                if player.queue is not None and player.task and player.task.done():
+                    disconnected.set()
                 return
-            if kind == "speech" and value == "started":
-                closing = False
             player.receive(kind, value)
             report(kind, value)
 
@@ -101,6 +103,8 @@ async def run_input(pipeline: VoiceInput, room: rtc.Room, identity: str | None) 
         try:
             await asyncio.wait(waits, return_when=asyncio.FIRST_COMPLETED)
         finally:
+            if close_timer:
+                close_timer.cancel()
             pipeline.report = report
             await player.aclose()
             for task in waits:

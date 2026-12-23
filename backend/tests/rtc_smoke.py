@@ -36,8 +36,10 @@ async def test_microphone_track_and_private_text_reply(monkeypatch):
     caller.on("track_subscribed", lambda track, *_: audio.put_nowait(rtc.AudioStream(track)))
     replies = asyncio.Queue()
 
+    stages = []
+
     def report(kind, text):
-        print("stage", kind, flush=True)
+        stages.append(kind)
         replies.put_nowait((kind, text))
 
     class Tone(Socket):
@@ -87,6 +89,8 @@ async def test_microphone_track_and_private_text_reply(monkeypatch):
                     assert event["kind"] != "error"
                 assert "Goodbye" in event["value"]
                 await asyncio.wait_for(tasks[0], 5)
+                assert stages.count("played") == 2
+                assert "farewell" in stages
                 await caller.disconnect()
             assert not call.history.items
     finally:
