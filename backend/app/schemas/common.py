@@ -1,4 +1,4 @@
-﻿import re
+import re
 from typing import Annotated, Any, Literal
 
 from pydantic import AfterValidator, BaseModel, ConfigDict, Field, StringConstraints
@@ -18,7 +18,8 @@ def normalize_phone(value: str) -> str:
     return "+91" + match[1]
 
 
-Phone = Annotated[str, AfterValidator(normalize_phone)]
+Phone = Annotated[str, AfterValidator(normalize_phone),
+                  Field(description="Indian mobile number as a string of digits, optionally prefixed with +91.")]
 
 
 class Input(BaseModel):

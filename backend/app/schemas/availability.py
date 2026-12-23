@@ -1,8 +1,9 @@
-﻿from datetime import date, time
+from datetime import date, time
 from decimal import Decimal
+from typing import Annotated
 from uuid import UUID
 
-from pydantic import field_validator
+from pydantic import WithJsonSchema, field_validator
 
 from .common import Count, Input, Label, Output
 from .hotel import Budget
@@ -18,9 +19,18 @@ class Stay(Party):
     check_out: date
 
 
+# JSON Schema's time format requires a UTC offset, but restaurant times are
+# local wall-clock values. Keep Pydantic parsing and the timezone check below.
+LocalTime = Annotated[time, WithJsonSchema({
+    "type": "string",
+    "pattern": r"^([01][0-9]|2[0-3]):[0-5][0-9](:[0-5][0-9])?$",
+    "description": "Hotel local time as HH:MM or HH:MM:SS, without a timezone.",
+}, mode="validation")]
+
+
 class Meal(Party):
     reservation_date: date
-    reservation_time: time
+    reservation_time: LocalTime
 
     @field_validator("reservation_time")
     @classmethod

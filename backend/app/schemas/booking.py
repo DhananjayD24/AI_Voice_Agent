@@ -1,11 +1,11 @@
-﻿from datetime import date, datetime, time
+from datetime import date, datetime, time
 from decimal import Decimal
 from typing import Annotated
 from uuid import UUID
 
 from pydantic import AfterValidator, field_validator
 
-from .availability import Meal, Stay
+from .availability import LocalTime, Meal, Stay
 from .common import Count, Input, Kind, Label, Output, Phone, Status
 
 
@@ -56,7 +56,7 @@ class Modify(Cancel):
     new_check_in: date | None = None
     new_check_out: date | None = None
     new_reservation_date: date | None = None
-    new_reservation_time: time | None = None
+    new_reservation_time: LocalTime | None = None
     new_guest_count: Count | None = None
     new_quantity: Count | None = None
     new_room_type_id: UUID | None = None

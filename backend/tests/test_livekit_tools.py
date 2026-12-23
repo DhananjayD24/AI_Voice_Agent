@@ -1,5 +1,6 @@
 import json
 import logging
+import re
 from uuid import uuid4
 
 import pytest
@@ -60,3 +61,22 @@ async def test_identity_does_not_transfer():
     assert not (await b.invoke(b.registry(), "approve", "{}"))["success"]
     a.clear()
     assert not a.customer and not a.results and a.verified_phone is None
+
+
+async def test_local_table_times_in_tool_declarations_and_runtime():
+    registry = CallTools().registry()
+    for name in ("check_table_availability", "create_table_booking", "modify_booking"):
+        fields = registry[name].info.raw_schema["parameters"]["properties"]
+        if name == "modify_booking":
+            field = fields["new_reservation_time"]["anyOf"][0]
+        else:
+            field = fields["reservation_time"]
+        assert field["type"] == "string" and "format" not in field
+        for value in ("13:00", "21:30:00"):
+            assert re.fullmatch(field["pattern"], value)
+        for value in ("25:00", "13:60", "13:00:00Z", "13:00:00+05:30"):
+            assert not re.fullmatch(field["pattern"], value)
+    state = CallTools()
+    invalid = json.dumps({"reservation_time": "13:00:00Z", "reservation_date": "2030-01-01",
+                          "guest_count": 2})
+    assert (await state.invoke(registry, "check_table_availability", invalid))["error_code"] == "INVALID_INPUT"
