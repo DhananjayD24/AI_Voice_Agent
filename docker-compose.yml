@@ -6,6 +6,8 @@ services:
     env_file:
       - path: ./backend/.env
         format: raw
+    volumes:
+      - ./backend/data/catalog:/app/data/catalog
     ports:
       - "127.0.0.1:8000:8000"
 
@@ -15,6 +17,8 @@ services:
       USE_DOCKER_DATABASE: "true"
       CATALOG_API_URL: "http://backend:8000/api/hotel"
     depends_on: [backend]
+    volumes:
+      - ./backend/data/catalog:/app/data/catalog:ro
     init: true
     env_file:
       - path: ./backend/.env

@@ -1,6 +1,7 @@
 """One short-lived snapshot of the single hotel's public, read-only catalog."""
 import asyncio
 import logging
+from pathlib import Path
 from time import monotonic
 
 import aiohttp
@@ -14,6 +15,7 @@ from app.schemas.hotel import Hotel, Room, Table
 from .context import ToolError
 
 
+PATH = Path(__file__).resolve().parents[2] / "data" / "catalog" / "hotel.json"
 log = logging.getLogger("arya.catalog")
 TTL_HEADER = "X-Catalog-Remaining-Ms"
 
