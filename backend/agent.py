@@ -1,5 +1,6 @@
 """LiveKit discovers 'server' for both local console and room worker commands."""
 import asyncio
+import json
 import logging
 from contextlib import aclosing
 
@@ -12,6 +13,7 @@ from app.speech.pipeline import VoiceInput
 from app.speech.providers import build_speech
 
 server = AgentServer(
+    num_idle_processes=1,
     ws_url=settings.livekit_url or None,
     api_key=settings.livekit_api_key.get_secret_value() or None,
     api_secret=settings.livekit_api_secret.get_secret_value() or None,
@@ -33,17 +35,10 @@ def console_report(kind: str, value: str) -> None:
 async def send_replies(ctx: JobContext, identity: str, queue: asyncio.Queue) -> None:
     """Stream text only to the caller associated with this job."""
     while True:
-        part = await queue.get()
-        if part is None:
-            continue
-        writer = await ctx.room.local_participant.stream_text(
-            topic="arya.response", destination_identities=[identity])
-        try:
-            while part is not None:
-                await writer.write(part)
-                part = await queue.get()
-        finally:
-            await writer.aclose()
+        kind, value = await queue.get()
+        await ctx.room.local_participant.publish_data(
+            json.dumps({"kind": kind, "value": value}, ensure_ascii=False),
+            reliable=True, destination_identities=[identity], topic="arya.events")
 
 
 @server.rtc_session(agent_name=settings.livekit_agent_name)
@@ -54,11 +49,9 @@ async def entrypoint(ctx: JobContext) -> None:
     def report(kind: str, value: str) -> None:
         if ctx.is_fake_job:
             console_report(kind, value)
-        elif kind in ("response", "response_end"):
-            replies.put_nowait(value if kind == "response" else None)
-        elif kind == "error":
-            replies.put_nowait(value)
-            replies.put_nowait(None)
+        elif kind in {"ready", "speech", "partial", "final", "response", "response_end",
+                      "speaking", "playback_end", "audio_error", "error"}:
+            replies.put_nowait((kind, value))
 
     if not ctx.is_fake_job:
         await ctx.connect(auto_subscribe=AutoSubscribe.AUDIO_ONLY)

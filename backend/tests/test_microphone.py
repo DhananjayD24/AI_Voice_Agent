@@ -67,22 +67,20 @@ async def test_real_session_audio_to_greeting_and_tool(monkeypatch):
 
 async def test_room_text_targets_only_caller():
     options = room_options("caller")
-    assert not options.audio_output and not options.text_input
+    assert options.audio_output.sample_rate == 24000 and not options.text_input
     assert options.audio_input.sample_rate == 16000 and options.participant_identity == "caller"
     ctx = Mock()
-    writer = AsyncMock()
     done = asyncio.Event()
-    writer.aclose.side_effect = done.set
-    ctx.room.local_participant.stream_text = AsyncMock(return_value=writer)
+    publish = AsyncMock(side_effect=lambda *a, **kw: done.set())
+    ctx.room.local_participant.publish_data = publish
     replies = asyncio.Queue()
-    for part in ["Hello", " there", None]:
-        replies.put_nowait(part)
+    replies.put_nowait(("partial", "Hello"))
     task = asyncio.create_task(send_replies(ctx, "caller", replies))
     try:
         await asyncio.wait_for(done.wait(), 2)
-        ctx.room.local_participant.stream_text.assert_awaited_once_with(
-            topic="arya.response", destination_identities=["caller"])
-        assert [c.args[0] for c in writer.write.await_args_list] == ["Hello", " there"]
+        publish.assert_awaited_once_with(
+            '{"kind": "partial", "value": "Hello"}', topic="arya.events",
+            reliable=True, destination_identities=["caller"])
     finally:
         task.cancel()
         await asyncio.gather(task, return_exceptions=True)

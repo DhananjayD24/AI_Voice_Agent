@@ -5,6 +5,7 @@ from collections.abc import AsyncIterable
 from livekit import rtc
 from livekit.agents import Agent, AgentSession, ErrorEvent, ModelSettings, room_io, stt
 
+from .playback import Playback
 from .pipeline import VoiceInput
 
 
@@ -40,7 +41,7 @@ def input_session(pipeline: VoiceInput) -> AgentSession:
 def room_options(identity: str | None = None) -> room_io.RoomOptions:
     options = room_io.RoomOptions(
         audio_input=room_io.AudioInputOptions(sample_rate=16000, num_channels=1, frame_size_ms=20),
-        audio_output=False, text_input=False, text_output=False, video_input=False,
+        audio_output=room_io.AudioOutputOptions(sample_rate=24000), text_input=False, text_output=False, video_input=False,
         close_on_disconnect=True,
     )
     if identity:
@@ -55,11 +56,22 @@ async def run_input(pipeline: VoiceInput, room: rtc.Room, identity: str | None) 
         session.on("close", lambda _: disconnected.set())
         await session.start(agent=Receptionist(pipeline), room=room,
                             room_options=room_options(identity), record=False)
+        report = pipeline.report
+        player = Playback(pipeline.config, session.output.audio, report)
+
+        def route(kind: str, value: str) -> None:
+            player.receive(kind, value)
+            report(kind, value)
+
+        pipeline.report = route
+        report("ready", "")
         waits = [asyncio.create_task(event.wait())
                  for event in (pipeline.call.closed, disconnected)]
         try:
             await asyncio.wait(waits, return_when=asyncio.FIRST_COMPLETED)
         finally:
+            pipeline.report = report
+            await player.aclose()
             for task in waits:
                 task.cancel()
             await asyncio.gather(*waits, return_exceptions=True)

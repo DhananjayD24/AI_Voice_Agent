@@ -1,6 +1,8 @@
 """Optional real media transport test. Run with the rtc.yaml overlay."""
 import asyncio
+import json
 import os
+from .test_playback import Socket
 from contextlib import aclosing
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
@@ -29,14 +31,22 @@ async def test_microphone_track_and_private_text_reply(monkeypatch):
     caller, worker = rtc.Room(), rtc.Room()
     source = rtc.AudioSource(16000, 1)
     destination = asyncio.Queue()
-    caller.register_text_stream_handler(
-        "arya.response", lambda reader, sender: destination.put_nowait((sender, reader)))
+    caller.on("data_received", lambda packet: destination.put_nowait(json.loads(packet.data)))
+    audio = asyncio.Queue()
+    caller.on("track_subscribed", lambda track, *_: audio.put_nowait(rtc.AudioStream(track)))
     replies = asyncio.Queue()
 
     def report(kind, text):
-        if kind in ("response", "response_end"):
-            replies.put_nowait(text if kind == "response" else None)
+        replies.put_nowait((kind, text))
 
+    class Tone(Socket):
+        async def __anext__(self):
+            event = await super().__anext__()
+            event.frame = rtc.AudioFrame(b"\x00\x10" * 12000, 24000, 1, 12000)
+            return event
+
+    client = SimpleNamespace(stream=lambda **kw: Tone(), aclose=AsyncMock())
+    monkeypatch.setattr("app.speech.playback.synthesizer", lambda *_: client)
     cfg = config(sarvam_api_key="")
     tasks = []
     try:
@@ -60,9 +70,15 @@ async def test_microphone_track_and_private_text_reply(monkeypatch):
                     SimpleNamespace(room=worker), "caller", replies)))
                 for _ in range(160):
                     await source.capture_frame(silence(320))
-                sender, reader = await destination.get()
-                assert sender == "worker"
-                assert "Sahyadri Valley Resort" in await reader.read_all()
+                while (event := await destination.get())["kind"] != "response":
+                    assert event["kind"] != "error"
+                assert "Sahyadri Valley Resort" in event["value"]
+                async with aclosing(await audio.get()) as received:
+                    async for chunk in received:
+                        if any(chunk.frame.data):
+                            break
+                    else:
+                        pytest.fail("Missing synthesized audio")
                 await caller.disconnect()
                 await asyncio.wait_for(tasks[0], 5)
             assert not call.history.items
