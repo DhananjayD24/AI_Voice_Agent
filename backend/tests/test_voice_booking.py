@@ -84,7 +84,9 @@ async def test_price_change_blocks_approval(day):
 
 
 async def test_consent_phrases_are_whole_turns():
-    assert decision("Haan, confirm kar do") == "approve"
+    for phrase in ("Haan, confirm kar do", "हाँ कर दो", "हाँ जी कंफर्म कर दो", "Haan ji confirm kar do",
+                   "Yes, go ahead and book it", "Confirm it please"):
+        assert decision(phrase) == "approve"
     for text in ("maybe", "yes don't book", "no, yes", "yes but wait", "ok"):
         assert decision(text) is None
 
@@ -100,8 +102,7 @@ async def test_contact_collection_to_confirmed_row(kind, factory, day):
         fields["reservation_time"] = "13:00"
     model = Script("groq",
                    [tool("check_" + kind + "_availability", **availability)],
-                   ["What is your name?"], ["Your phone number?"],
-                   [tool("create_" + kind + "_booking", **fields)])
+                   ["What is your name?"], ["Your phone number?"])
     async with Call(Providers([model], 2)) as call:
         call.open_voice("Resort")
         assert "name" in await respond(call, "Reserve a " + kind)
@@ -110,11 +111,11 @@ async def test_contact_collection_to_confirmed_row(kind, factory, day):
         assert call.review and response == call.review.message
         assert call.state.pending.request == request
         assert await count() == 0
-        confirmed = await respond(call, "Yes, please confirm")
+        confirmed = await respond(call, "Yes, go ahead and book it" if kind == "room" else "हाँ जी कंफर्म कर दो")
         async with Session() as db:
             row = (await db.scalars(select(Booking))).one()
             assert row.booking_reference in confirmed
             assert row.booking_type == kind and row.status == "confirmed"
             assert getattr(row, key) == getattr(request, key)
             assert row.customer_phone == request.customer_phone
-        assert len(model.requests) == 4
+        assert len(model.requests) == 3

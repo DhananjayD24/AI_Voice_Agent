@@ -16,7 +16,7 @@ from .prompt import instructions
 from .providers import Providers, build_providers
 from app.services.context import ToolError
 from .reply import Reply
-from .review import Review, decision, review
+from .review import Review, contact_booking, decision, review
 from .tools import CallTools
 
 log = logging.getLogger("arya.call")
@@ -149,6 +149,14 @@ class Call:
                                    is_error=not result["success"]),
         ])
 
+    async def _review_message(self) -> str:
+        try:
+            self.review = await review(self.state.pending, self.hindi)
+            return self.review.message
+        except ToolError as error:
+            self.state.decline()
+            return error.message
+
     async def _turn(self, text: str, send: Callable[[str], None]) -> None:
         started = perf_counter()
         first = True
@@ -227,6 +235,12 @@ class Call:
             if not self.providers:
                 reply(unavailable)
                 return
+            prepared = contact_booking(self.history) if self.voice and not previous else None
+            if prepared:
+                await self._execute(prepared, uuid4().hex)
+                if self.state.pending:
+                    reply(await self._review_message())
+                    return
             calls_left = MAX_CALLS
             for _ in range(MAX_ROUNDS):
                 calls = []
@@ -280,13 +294,7 @@ class Call:
                 if self.voice and (pending := self.state.pending) and pending.name in {
                     "create_room_booking", "create_table_booking"
                 }:
-                    try:
-                        self.review = await review(pending, bool(self.hindi))
-                    except ToolError as error:
-                        self.state.decline()
-                        reply(error.message)
-                        return
-                    reply(self.review.message)
+                    reply(await self._review_message())
                     return
                 if any(result.get("error_code") == "VERIFICATION_REQUIRED"
                        for _, result in self.state.results[-len(calls):]):
