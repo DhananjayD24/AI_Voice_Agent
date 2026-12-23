@@ -3,7 +3,61 @@
 Arya is a multilingual receptionist for one hotel. The Next.js dashboard uses
 LiveKit for two-way audio and FastAPI for property details and staff records.
 
-## Start on localhost
+## Quick start with Docker Desktop
+
+If `backend/.env` and the database are already configured, open Docker Desktop
+and run these commands in PowerShell from the `AI_Voice_Agent` folder.
+
+```powershell
+docker compose up --build -d
+docker compose ps
+```
+
+This starts the [frontend](http://localhost:3000), the
+[FastAPI backend](http://localhost:8000/api/hotel) and the LiveKit voice worker
+together. The API link should return hotel information as JSON. For voice calls,
+open the frontend, click **Start Call**, allow microphone access and say
+“Hello” once Arya is listening.
+
+Use `docker compose logs --tail 50 backend voice frontend` to troubleshoot.
+Run `docker compose down` from the same folder to stop all three services.
+
+## Windows development without Docker
+
+Use Python 3.12, uv, Node.js 22 and a locally reachable `DATABASE_URL`.
+If the Compose stack is running, stop it first with `docker compose down`.
+Open three PowerShell terminals in `AI_Voice_Agent`. Finish the Python
+installation in terminal 1 before starting terminal 2.
+
+**Terminal 1 — FastAPI backend**
+
+```powershell
+Set-Location backend
+if (!(Test-Path .venv/Scripts/python.exe)) { uv venv --python 3.12 .venv }
+uv pip install --python .venv/Scripts/python.exe -r requirements.txt
+& .\.venv\Scripts\python.exe -m uvicorn app.main:app --host 127.0.0.1 --port 8000 --reload --no-access-log
+```
+
+**Terminal 2 — LiveKit worker for browser calls**
+
+```powershell
+Set-Location backend
+& .\.venv\Scripts\python.exe -m livekit.agents start agent.py
+```
+
+**Terminal 3 — Next.js frontend**
+
+```powershell
+Set-Location frontend
+npm.cmd ci
+npm.cmd run dev
+```
+
+Open [localhost:3000](http://localhost:3000). Keep the terminals running.
+Press Ctrl+C in each to stop. On later starts you can skip the environment
+creation and dependency installation commands if dependencies are unchanged.
+
+## First-time setup
 
 1. Install Docker Desktop with Compose 2.30+ and use a migrated external
    PostgreSQL database. For a fresh installation see the database section below.
