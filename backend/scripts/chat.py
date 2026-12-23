@@ -30,7 +30,7 @@ async def terminal(factory: Callable[[], Call] = Call.start, *, allow_writes: bo
                 if text == "/status":
                     model = call.providers.model if call.providers else "unavailable"
                     print(f"Model: {model} | Messages: {len(call.history.messages()) - 1} | "
-                          f"Tools: {len(call.state.results)} | Pending: {bool(call.state.pending)}")
+                          f"Tools: {call.state.tool_count} | Pending: {bool(call.state.pending)}")
                     continue
                 if text == "/decline":
                     call.state.decline()

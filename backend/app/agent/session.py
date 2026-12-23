@@ -1,6 +1,5 @@
 """Transport-independent, cancellable text turns. One Call per connection."""
 import asyncio
-import json
 import logging
 import re
 from collections.abc import AsyncIterator, Callable
@@ -11,6 +10,7 @@ from uuid import UUID, uuid4
 from livekit.agents import llm
 
 from app.core.config import settings
+from .budget import Memory, faq, result_text
 from .language import caller_hindi, comparing, comparison
 from .prompt import instructions
 from .providers import Providers, build_providers
@@ -33,6 +33,7 @@ class Call:
         self.providers = providers
         self.history = llm.ChatContext()
         self.history.add_message(role="system", content=instructions())
+        self.memory = Memory()
         self.state = CallTools()
         self.registry = self.state.registry()
         self.idle = idle_seconds if idle_seconds is not None else settings.call_idle_seconds
@@ -88,6 +89,7 @@ class Call:
         self.history.items.clear()
         self.review = None
         self.played_review = None
+        self.memory = Memory()
         self.state.clear()
         self.registry.clear()
         if self.providers:
@@ -141,11 +143,12 @@ class Call:
 
     async def _execute(self, call: llm.FunctionToolCall, group: str) -> None:
         result = await self.state.invoke(self.registry, call.name, call.arguments)
+        self.memory.remember(call, result)
         self.history.items.extend([
             llm.FunctionCall(name=call.name, call_id=call.call_id, arguments=call.arguments,
                              group_id=group, extra=call.extra or {}),
             llm.FunctionCallOutput(name=call.name, call_id=call.call_id,
-                                   output=json.dumps(result, ensure_ascii=False),
+                                   output=result_text(result),
                                    is_error=not result["success"]),
         ])
 
@@ -160,6 +163,9 @@ class Call:
     async def _turn(self, text: str, send: Callable[[str], None]) -> None:
         started = perf_counter()
         first = True
+        attempts = self.providers.attempts if self.providers else 0
+        tools_before = self.state.tool_count
+        rounds = 0
         action_result = None
         self.hindi = caller_hindi(text, self.hindi)
         self.history.items[0] = self.history.items[0].model_copy(update={"content": [instructions(self.hindi)]})
@@ -193,6 +199,7 @@ class Call:
                     return
                 emit(" ")
             self.history.add_message(role="user", content=text)
+            self.memory.trim(self.history)
             previous, self.review = self.review, None
             self.played_review = None
             if previous and not self.state.approved:
@@ -203,6 +210,7 @@ class Call:
                     return
                 self.state.decline()
                 if decision(text) == "decline":
+                    self.memory.searches.pop(self.memory.kind, None)
                     reply("बुकिंग नहीं की गई।" if previous.hindi else "No booking made.")
                     return
             if self.voice and HELLO.fullmatch(text):
@@ -227,6 +235,9 @@ class Call:
                 if not self.providers:
                     reply(action_result["message"])
                     return
+            if not action_result and (answer := await faq(text, self.hindi, self.state, self.registry)):
+                reply(answer)
+                return
             if comparing(text):
                 result = await self.state.invoke(self.registry, "get_room_types", "{}")
                 if answer := comparison(text, result["data"].get("room_types", []), self.hindi):
@@ -241,6 +252,8 @@ class Call:
                 if self.state.pending:
                     reply(await self._review_message())
                     return
+            self.memory.collect(self.history, text)
+            selected = self.memory.select(text, self.state, self.registry)
             calls_left = MAX_CALLS
             for _ in range(MAX_ROUNDS):
                 calls = []
@@ -251,8 +264,9 @@ class Call:
                 waiting_for_event = True
                 try:
                     async with asyncio.timeout(self.providers.timeout * len(self.providers.models) + 15):
+                        rounds += 1
                         async with self.providers.chat(
-                            chat_ctx=self.history.copy(), tools=list(self.registry.values())
+                            chat_ctx=self.memory.context(self.history, self.state), tools=selected
                         ) as stream:
                             async for chunk in stream:
                                 if waiting_for_event and chunk.has_response():
@@ -316,4 +330,6 @@ class Call:
         finally:
             self.state.approved = None
             self.state.total = None
-            log.info("turn_ms=%.1f", (perf_counter() - started) * 1000)
+            count = self.providers.attempts - attempts if self.providers else 0
+            log.info("turn_ms=%.1f llm_calls=%d rounds=%d tool_calls=%d",
+                     (perf_counter() - started) * 1000, count, rounds, self.state.tool_count - tools_before)
