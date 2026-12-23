@@ -108,7 +108,12 @@ uvicorn app.main:app --host 0.0.0.0 --port $PORT --no-access-log
 ```
 
 On Render, FastAPI creates a missing catalog at startup using a read-only
-database transaction. Existing snapshots still require a manual refresh. Check
+database transaction. If the read fails, this assignment serves the bundled
+Sahyadri Valley Resort catalog from memory. If only the file write fails,
+it serves the successful database snapshot from memory. Check Render logs
+for `stage=database_read` or `stage=file_publish`. A working hotel page
+does not prove that live bookings or staff queries can reach PostgreSQL.
+Existing snapshots still require a manual refresh. Check
 `/api/hotel` for HTTP 200 before configuring the frontend. A separately hosted
 voice worker also needs its own export before it starts.
 

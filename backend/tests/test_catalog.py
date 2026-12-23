@@ -18,6 +18,33 @@ from .test_dashboard import client
 pytestmark = pytest.mark.asyncio
 
 
+@pytest.mark.parametrize("stage", ["database_read", "file_publish"])
+async def test_render_startup_failure(stage, monkeypatch, caplog):
+    from app.main import app, lifespan
+
+    snapshot = await refresh_catalog.fetch()
+    bundled = catalog.assignment_snapshot()
+    assert bundled.hotel == snapshot.hotel
+    for key in ("room_types", "table_types"):
+        assert sorted(getattr(bundled, key), key=lambda r: r.id) == sorted(
+            getattr(snapshot, key), key=lambda r: r.id)
+    snapshot.hotel.name = "Published property"
+    catalog.PATH.unlink()
+    monkeypatch.setenv("RENDER", "true")
+    with patch.object(refresh_catalog, "fetch", return_value=snapshot) as fetch, \
+         patch.object(refresh_catalog, "publish", side_effect=PermissionError("private")):
+        if stage == "database_read":
+            fetch.side_effect = OSError("private")
+        async with lifespan(app), client() as c:
+            response = await c.get("/api/hotel")
+            assert response.status_code == 200
+            expected = bundled if stage == "database_read" else snapshot
+            assert response.json() == expected.model_dump(mode="json")
+            assert f"stage={stage}" in caplog.text and "private" not in caplog.text
+            fetch.assert_awaited_once()
+    assert catalog.render_snapshot is None
+
+
 async def test_public_tools_and_dashboard_never_open_a_database_session():
     with patch.object(Session, "begin", side_effect=AssertionError("Unexpected transaction")), \
          patch("app.api.Session", side_effect=AssertionError("Unexpected API session")):

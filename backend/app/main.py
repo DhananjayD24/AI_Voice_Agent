@@ -1,3 +1,4 @@
+import asyncio
 import logging
 import os
 from contextlib import asynccontextmanager
@@ -17,15 +18,24 @@ async def lifespan(_: FastAPI):
     if os.getenv("RENDER") == "true" and not catalog.PATH.exists():
         from scripts.refresh_catalog import fetch, publish
 
+        log = logging.getLogger("uvicorn.error")
+        snapshot = None
         try:
-            publish(await fetch(), catalog.PATH)
+            snapshot = await asyncio.wait_for(fetch(), timeout=8)
+            publish(snapshot, catalog.PATH)
         except Exception as exc:
-            raise RuntimeError(
-                f"Render catalog initialization failed ({type(exc).__name__}). "
-                "Check DATABASE_URL, populated hotel tables and catalog permissions."
-            ) from None
-        logging.getLogger("uvicorn.error").info("Render hotel catalog initialized")
-    yield
+            # Never log exception messages, connection strings or database rows.
+            catalog.render_snapshot = snapshot or catalog.assignment_snapshot()
+            log.warning("Render catalog stage=%s error=%s errno=%s source=%s",
+                        "file_publish" if snapshot else "database_read",
+                        type(exc).__name__, getattr(exc, "errno", None),
+                        "database_memory" if snapshot else "assignment_snapshot")
+        else:
+            log.info("Render hotel catalog initialized")
+    try:
+        yield
+    finally:
+        catalog.render_snapshot = None
 
 
 app = FastAPI(title=settings.app_name, debug=False, openapi_url=None, lifespan=lifespan)
