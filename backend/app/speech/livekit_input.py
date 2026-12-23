@@ -49,22 +49,50 @@ def room_options(identity: str | None = None) -> room_io.RoomOptions:
     return options
 
 
+async def property_name(call) -> str | None:
+    # Overlap the lookup with RTC setup. Don't block first audio on a slow DB.
+    try:
+        async with asyncio.timeout(1.5):
+            info = await call.state.invoke(call.registry, "get_hotel_info", '{"topic":"name"}')
+            return info["data"].get("name")
+    except TimeoutError:
+        return None
+
+
 async def run_input(pipeline: VoiceInput, room: rtc.Room, identity: str | None) -> None:
     """Close the input when the participant disconnects or Arya's call expires."""
     async with input_session(pipeline) as session:
         disconnected = asyncio.Event()
         session.on("close", lambda _: disconnected.set())
-        await session.start(agent=Receptionist(pipeline), room=room,
-                            room_options=room_options(identity), record=False)
+        async with asyncio.TaskGroup() as startup:
+            name = startup.create_task(property_name(pipeline.call))
+            await session.start(agent=Receptionist(pipeline), room=room,
+                                room_options=room_options(identity), record=False)
         report = pipeline.report
-        player = Playback(pipeline.config, session.output.audio, report)
+        closing = False
+
+        def playback_event(kind: str, value: str) -> None:
+            report(kind, value)
+            if kind == "playback_end" and closing:
+                disconnected.set()
+
+        player = Playback(pipeline.config, session.output.audio, playback_event)
 
         def route(kind: str, value: str) -> None:
+            nonlocal closing
+            if kind == "farewell":
+                closing = True
+                return
+            if kind == "speech" and value == "started":
+                closing = False
             player.receive(kind, value)
             report(kind, value)
 
         pipeline.report = route
         report("ready", "")
+        if not pipeline._generation and (greeting := pipeline.call.open_voice(name.result())):
+            route("response", greeting)
+            route("response_end", "")
         waits = [asyncio.create_task(event.wait())
                  for event in (pipeline.call.closed, disconnected)]
         try:

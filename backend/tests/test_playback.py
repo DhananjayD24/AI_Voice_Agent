@@ -43,6 +43,10 @@ def player():
 
 
 def test_pronunciation():
+    assert spoken("₹5,000/night", "en-IN") == "5000 rupees per night"
+    assert spoken("5000 / night", "en-IN") == "5000 rupees per night"
+    assert spoken("INR 5000 slash night", "hi-IN") == "5000 रुपये प्रति रात"
+    assert spoken("12/05/2027", "en-IN") == "12/05/2027"
     text = spoken("Riya: ₹3,500.00 on 2027-02-10, ROOM-0A4 and +91 98765 43210", "en-IN")
     assert "3500 rupees" in text and "10 February 2027" in text
     assert "Room, 0 A 4" in text and "9 1 9 8 7 6 5 4 3 2 1 0" in text

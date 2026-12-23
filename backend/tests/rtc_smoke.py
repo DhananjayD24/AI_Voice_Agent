@@ -37,6 +37,7 @@ async def test_microphone_track_and_private_text_reply(monkeypatch):
     replies = asyncio.Queue()
 
     def report(kind, text):
+        print("stage", kind, flush=True)
         replies.put_nowait((kind, text))
 
     class Tone(Socket):
@@ -59,17 +60,15 @@ async def test_microphone_track_and_private_text_reply(monkeypatch):
             async with aclosing(build_speech(cfg)) as models, Call(None) as call:
                 # Keep real RTP, decoding, endpointing, session, DB and data streams.
                 stream = models.detector.stream()
-                scores = iter([1.] * 16)
+                scores = iter([])
                 monkeypatch.setattr(type(stream._model), "__call__", lambda *_: next(scores, 0.))
                 monkeypatch.setattr(models.detector, "stream", lambda: stream)
                 monkeypatch.setattr(models.fallback, "recognize",
-                                    AsyncMock(return_value=transcript("Hello")))
+                                    AsyncMock(return_value=transcript("Goodbye")))
                 pipeline = VoiceInput(call, models, cfg, report)
                 tasks.append(asyncio.create_task(run_input(pipeline, worker, "caller")))
                 tasks.append(asyncio.create_task(send_replies(
                     SimpleNamespace(room=worker), "caller", replies)))
-                for _ in range(160):
-                    await source.capture_frame(silence(320))
                 while (event := await destination.get())["kind"] != "response":
                     assert event["kind"] != "error"
                 assert "Sahyadri Valley Resort" in event["value"]
@@ -79,8 +78,16 @@ async def test_microphone_track_and_private_text_reply(monkeypatch):
                             break
                     else:
                         pytest.fail("Missing synthesized audio")
-                await caller.disconnect()
+                while (await destination.get())["kind"] != "playback_end":
+                    pass
+                scores = iter([1.] * 16)
+                for _ in range(160):
+                    await source.capture_frame(silence(320))
+                while (event := await destination.get())["kind"] != "response":
+                    assert event["kind"] != "error"
+                assert "Goodbye" in event["value"]
                 await asyncio.wait_for(tasks[0], 5)
+                await caller.disconnect()
             assert not call.history.items
     finally:
         for task in tasks:

@@ -149,3 +149,23 @@ async def test_separate_call_histories_in_parallel():
         assert b.history.messages()[-2].text_content == "beta"
         await a.aclose()
         assert not a.history.items and b.history.messages()[-1].text_content == "two"
+
+
+async def test_voice_greeting_and_private_lookup():
+    model = Script("groq", [tool("get_bookings_by_phone", customer_phone="9876543210")])
+    async with Call(Providers([model], 2)) as call:
+        assert "Resort" in call.open_voice("Resort")
+        assert not call.open_voice("Resort")
+        assert len(call.history.messages()) == 2
+        assert await turn(call, "Hello!") == "How can I help?"
+        assert not model.requests
+        assert "reception" in await turn(call, "Find my bookings")
+        assert len(model.requests) == 1
+
+
+async def test_only_clear_farewells_end_the_call():
+    from app.speech.closing import farewell
+    for message in ("Bye!", "Thanks, that's all.", "कॉल काट दो", "call cut kar do"):
+        assert farewell(message)
+    for message in ("thanks", "don't hang up", "bye, one more question", "cancel my booking"):
+        assert not farewell(message)

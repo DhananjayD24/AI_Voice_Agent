@@ -30,13 +30,17 @@ def spoken(text: str, language: str) -> str:
         amount = match[1].replace(",", "")
         return amount.removesuffix(".00") + (" रुपये" if language == "hi-IN" else " rupees")
 
+    rate = "प्रति रात" if language == "hi-IN" else "per night"
+    text = re.sub(r"(?i)(?:₹|INR|Rs\.?)?\s*(\d[\d,]*(?:\.\d+)?)\s*(?:/|slash)\s*(?:night|रात)(?=\s|[.,!?।]|$)",
+                  lambda m: " " + price(m) + " " + rate, text)
+    text = re.sub(r"(?i)(?:/|slash\s+)\s*(?:night|रात)(?=\s|[.,!?।]|$)", " " + rate, text)
     text = re.sub(r"\b\d{4}-\d{2}-\d{2}\b", day, text)
     text = re.sub(r"(?:₹|INR\s*|Rs\.?\s*)\s*(\d[\d,]*\d(?:\.\d{1,2})?|\d)", price, text)
     text = re.sub(r"\b(ROOM|TABLE)-([A-Z0-9]+)\b",
                   lambda m: m[1].title() + ", " + " ".join(m[2]), text)
     text = re.sub(r"(?<!\d)(?:\+91[ -]?)?[6-9](?:[ -]?\d){9}(?!\d)",
                   lambda m: " ".join(re.findall(r"\d", m[0])), text)
-    return re.sub(r"[*_#\x60]", "", text).strip()
+    return " ".join(re.sub(r"[*_#\x60]", "", text).split())
 
 
 def synthesizer(config: Settings, language: str) -> tts.TTS:

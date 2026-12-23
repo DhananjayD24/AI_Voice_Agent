@@ -9,6 +9,7 @@ from livekit.agents import vad
 
 from app.agent.session import Call
 from app.core.config import Settings
+from .closing import farewell
 from .providers import SpeechModels
 from .recognition import Report, Utterance
 
@@ -37,6 +38,11 @@ class VoiceInput:
                 return
             message = " ".join(pending)
             pending.clear()
+            if goodbye := farewell(message):
+                self.report("farewell", "")
+                self.report("response", goodbye)
+                self.report("response_end", "")
+                continue
             started = perf_counter()
             first = True
             async with aclosing(self.call.stream(message)) as parts:

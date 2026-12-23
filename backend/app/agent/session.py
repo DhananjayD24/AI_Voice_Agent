@@ -36,6 +36,7 @@ class Call:
         self._active: asyncio.Task | None = None
         self._timer: asyncio.TimerHandle | None = None
         self._first = True
+        self.voice = False
         self._arm()
 
     @classmethod
@@ -83,6 +84,16 @@ class Call:
         if self.providers:
             await self.providers.aclose()
             self.providers = None
+
+    def open_voice(self, name: str | None) -> str:
+        """Record the proactive greeting without inventing a customer turn."""
+        self.voice = True
+        if not self._first or self.closed.is_set():
+            return ""
+        self._first = False
+        message = f"Hi, I'm Arya at {name}. How can I help?" if name else "Hi, I'm Arya. How can I help?"
+        self.history.add_message(role="assistant", content=message)
+        return message
 
     async def stream(self, text: str, *, confirmation_id: UUID | None = None) -> AsyncIterator[str]:
         """Stream one turn. Only a trusted host may supply a reviewed confirmation ID."""
@@ -161,6 +172,9 @@ class Call:
                     return
                 emit(" ")
             self.history.add_message(role="user", content=text)
+            if self.voice and HELLO.fullmatch(text):
+                reply("जी, बताइए।" if re.search("[अ-ह]", text) else "How can I help?")
+                return
             if action := self.state.approved:
                 # Execute the exact reviewed operation, never model-reconstructed arguments.
                 await self._execute(llm.FunctionToolCall(
@@ -210,6 +224,11 @@ class Call:
                 group = uuid4().hex
                 for call in calls:
                     await self._execute(call, group)
+                if any(result.get("error_code") == "VERIFICATION_REQUIRED"
+                       for _, result in self.state.results[-len(calls):]):
+                    reply("इस बुकिंग के लिए रिसेप्शन से संपर्क करें।" if re.search("[अ-ह]", text)
+                          else "Please contact reception for help with this booking.")
+                    return
             reply("I couldn't finish that request. Please contact reception.")
         except asyncio.CancelledError:
             log.info("response_interrupted")
