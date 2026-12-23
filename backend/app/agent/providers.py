@@ -1,6 +1,7 @@
 """Per-call LiveKit models. No background replay of customer conversations."""
 import asyncio
 import logging
+from collections.abc import AsyncIterator
 from contextvars import ContextVar
 from typing import Any
 
@@ -26,6 +27,17 @@ for name in ("livekit.agents", "livekit.plugins.google", "livekit.plugins.openai
 
 class _CallStream(FallbackLLMStream):
     """LiveKit 1.9.6 normally probes recovery with a copy of the entire prompt."""
+
+    async def _try_generate(self, *, llm: llm.LLM, check_recovery: bool = False) -> AsyncIterator[llm.ChatChunk]:
+        try:
+            async for chunk in super()._try_generate(llm=llm, check_recovery=check_recovery):
+                yield chunk
+        except Exception as exc:
+            # LiveKit's default exception logging can include prompts and guest details.
+            status = getattr(exc, "status_code", None)
+            log.warning("provider_attempt_failed model=%s reason=%s http_status=%s",
+                        llm.model, type(exc).__name__, status if isinstance(status, int) else "-")
+            raise
 
     def _try_recovery(self, llm: llm.LLM) -> None:
         # Allow selection on the next failure. Sticky ordering still favors the

@@ -66,6 +66,11 @@ async def test_sticky_and_return(failure, caplog):
         assert await complete(adapter) == "back"
         assert "private caller text" not in caplog.text
         assert "provider_failed" in caplog.text
+        assert "provider_attempt_failed model=groq" in caplog.text
+        if isinstance(failure, APIStatusError):
+            assert "http_status=429" in caplog.text
+        if isinstance(failure, asyncio.Event):
+            assert "reason=TimeoutError" in caplog.text
     finally:
         await adapter.aclose()
     assert a.closed and b.closed

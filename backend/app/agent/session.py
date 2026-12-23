@@ -19,7 +19,7 @@ from .tools import CallTools
 
 log = logging.getLogger("arya.call")
 HELLO = re.compile(r"^(?:hello+|hi+|hey|namaste|नमस्ते|हेलो|हैलो)(?=$|[\s,.!?।:;-])[\s,.!?।:;-]*", re.I)
-UNAVAILABLE = "I'm having trouble connecting. Please try again shortly."
+UNAVAILABLE = "I couldn't finish that request. Please try again."
 MAX_ROUNDS = 5
 MAX_CALLS = 8
 
@@ -150,6 +150,8 @@ class Call:
         started = perf_counter()
         first = True
         action_result = None
+        unavailable = ("अभी जवाब नहीं दे पा रही हूँ। कृपया फिर कोशिश करें।"
+                       if re.search("[अ-ह]", text) else UNAVAILABLE)
 
         def emit(part: str) -> None:
             nonlocal first
@@ -213,7 +215,7 @@ class Call:
                     reply(action_result["message"])
                     return
             if not self.providers:
-                reply(UNAVAILABLE)
+                reply(unavailable)
                 return
             calls_left = MAX_CALLS
             for _ in range(MAX_ROUNDS):
@@ -244,7 +246,7 @@ class Call:
                 log.info("response_provider model=%s", self.providers.model)
                 if not calls:
                     if not chunks:
-                        reply(UNAVAILABLE)
+                        reply(unavailable)
                     return
                 if len(calls) > calls_left:
                     break
@@ -272,12 +274,12 @@ class Call:
         except asyncio.CancelledError:
             log.info("response_interrupted")
             raise
-        except Exception:
-            log.warning("response_unavailable")
+        except Exception as exc:
+            log.warning("response_unavailable reason=%s", type(exc).__name__)
             if action_result:
                 reply(action_result["message"])
             else:
-                reply(UNAVAILABLE)
+                reply(unavailable)
         finally:
             self.state.approved = None
             self.state.total = None
