@@ -245,7 +245,7 @@ class Call:
             for _ in range(MAX_ROUNDS):
                 calls = []
                 chunks = []
-                response = Reply()
+                response = Reply(self.hindi if self.voice else None)
                 complete = False
                 requested = perf_counter()
                 waiting_for_event = True

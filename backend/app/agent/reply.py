@@ -15,7 +15,7 @@ _GUESTS = re.compile(r"कितने (?:मेहमान|लोग)|कि�
                      r"how many (?:people|guests|persons)|number of guests|kitne (?:log|guest)", re.I)
 
 
-def wording(text: str) -> str:
+def wording(text: str, target: bool | None = None) -> str:
     text = re.sub(r"(देख|कर|बता|सक|ले|दे)ता (हूँ|हूं|हुं|हु)", r"\1ती हूँ", text)
     text = re.sub(r"\b(dekh|kar|sak|le|de)ta (hu+n?|hoon)\b", r"\1ti hoon", text, flags=re.I)
     text = re.sub(r"\b(raha|rahaa) (hu+n?|hoon)\b", "rahi hoon", text, flags=re.I)
@@ -24,6 +24,20 @@ def wording(text: str) -> str:
         return text
     hindi = bool(re.search("[अ-ह]", text))
     hinglish = bool(re.search(r"\b(?:kitne|kis|kab|aap|baje|chahiye|bataiye)\b", text, re.I))
+    if target is not None and target != (hindi or hinglish):
+        hindi, hinglish = target, False
+        if re.search(r"phone|mobile|contact number|मोबाइल|फ़ोन|फोन|नंबर", text, re.I):
+            return "आपका मोबाइल नंबर क्या है?" if target else "What's your phone number?"
+        if re.search(r"your (?:full )?name|आपका नाम|अपना नाम|aapka naam", text, re.I):
+            return "आपका नाम क्या है?" if target else "What's your name?"
+        arrival = re.search(r"check[ -]?in|चेक[ -]?इन", text, re.I)
+        departure = re.search(r"check[ -]?out|चेक[ -]?आउट", text, re.I)
+        if arrival and departure:
+            return "आप कब आएँगे और कब जाएँगे?" if target else "What are your check-in and check-out dates?"
+        if arrival:
+            return "आप कब आएँगे?" if target else "When will you check in?"
+        if departure:
+            return "आप कब जाएँगे?" if target else "When will you check out?"
     if _GUESTS.search(text) and not re.search(r"room capacity|समाते|capacity|fit in", text, re.I):
         return "कितने लोग आएँगे?" if hindi else "Kitne log aayenge?" if hinglish else "How many guests?"
     date, time = bool(_DATE.search(text)), bool(_TIME.search(text))
@@ -42,7 +56,8 @@ def wording(text: str) -> str:
 
 
 class Reply:
-    def __init__(self):
+    def __init__(self, target: bool | None = None):
+        self.target = target
         self.buffer = ""
         self.streaming = False
         self.asked = False
@@ -66,7 +81,7 @@ class Reply:
 
     def finish(self) -> str:
         text, self.buffer = self.buffer, ""
-        cleaned = wording(text)
+        cleaned = wording(text, self.target)
         if cleaned.endswith("?"):
             self.asked = True
         return cleaned

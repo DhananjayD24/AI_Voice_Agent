@@ -26,3 +26,15 @@ async def test_compare_without_dates():
         assert "?" not in answer and not call.state.pending
         assert "प्रति रात" in await turn(call, "Standard aur Deluxe mein kya fark hai?")
         assert "sleeps" in await turn(call, "Compare Deluxe and Standard")
+
+
+async def test_voice_corrects_wrong_language_questions_before_playback():
+    model = Script("groq", ["कितने मेह", "मान होंगे?"], ["आपका नाम क्या है?"],
+                   ["What is your phone number?"], ["How many guests?"])
+    async with Call(Providers([model], 2)) as call:
+        call.open_voice("Hotel")
+        assert await turn(call, "Can I book a room?") == "How many guests?"
+        assert await turn(call, "2") == "What's your name?"
+        assert await turn(call, "हिंदी में बात करें") == "आपका मोबाइल नंबर क्या है?"
+        assert await turn(call, "9876543210") == "कितने लोग आएँगे?"
+        assert call.history.messages()[-1].text_content == "कितने लोग आएँगे?"
