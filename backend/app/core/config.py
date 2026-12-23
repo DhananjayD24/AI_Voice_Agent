@@ -35,6 +35,15 @@ class Settings(BaseSettings):
     livekit_api_key: SecretStr = SecretStr("")
     livekit_api_secret: SecretStr = SecretStr("")
 
+    sarvam_tts_model: Literal["bulbul:v3", "bulbul:v4-flash"] = "bulbul:v3"
+    sarvam_tts_voice: str = "simran"
+    sarvam_tts_language: Literal["auto", "en-IN", "hi-IN"] = "auto"
+    sarvam_tts_pace: float = Field(default=1.0, ge=.5, le=2)
+    sarvam_tts_dictionary_id: str = ""
+    tts_timeout_seconds: float = Field(default=7, ge=1, le=30)
+    livekit_agent_name: str = Field(default="arya-receptionist", min_length=1)
+    dashboard_key: SecretStr = SecretStr("")
+
     def postgres_url(self) -> URL:
         try:
             url = make_url(self.database_url.get_secret_value())
