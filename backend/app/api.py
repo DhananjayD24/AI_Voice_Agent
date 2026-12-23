@@ -32,9 +32,12 @@ def staff(authorization: str = Header(default="")) -> None:
 
 
 @router.get("/hotel")
-async def overview():
+async def overview(response: Response):
     async with Session() as db:
-        return await catalog.cache.read(db)
+        snapshot = await catalog.cache.read(db, origin=True)
+        remaining = max(0, int((catalog.cache.expires - monotonic()) * 1000))
+        response.headers[catalog.TTL_HEADER] = str(remaining)
+        return snapshot
 
 
 async def page_of(query, page: int, size: int) -> dict:

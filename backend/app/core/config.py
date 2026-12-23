@@ -14,6 +14,7 @@ class Settings(BaseSettings):
     database_url: SecretStr = SecretStr("")
     docker_database_url: SecretStr = SecretStr("")
     use_docker_database: bool = False
+    catalog_api_url: str = ""
     catalog_ttl_seconds: int = Field(default=300, ge=0, le=3600)
     app_env: str = "development"
     app_name: str = "Hotel Voice Agent"

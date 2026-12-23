@@ -65,3 +65,39 @@ async def test_failed_load_not_cached_and_zero_ttl(monkeypatch):
     assert (await get_table_types())["success"]
     assert (await get_room_types())["success"]
     assert loader.await_count == 2
+
+
+async def test_worker_reuses_api_lifetime_then_falls_back(monkeypatch):
+    from aiohttp import web
+    from aiohttp.test_utils import TestServer
+
+    async with client() as c:
+        response = await c.get("/api/hotel")
+    assert 0 < int(response.headers[catalog.TTL_HEADER]) <= 300000
+    payload = response.json()
+    requests = 0
+
+    async def serve(request):
+        nonlocal requests
+        requests += 1
+        assert not request.query and "Authorization" not in request.headers
+        return web.json_response(payload, headers={catalog.TTL_HEADER: "2000"})
+
+    app = web.Application()
+    app.router.add_get("/api/hotel", serve)
+    loader = AsyncMock(wraps=catalog.load)
+    monkeypatch.setattr(catalog, "load", loader)
+    clock = 1000
+    monkeypatch.setattr(catalog, "monotonic", lambda: clock)
+    async with Session() as db:
+        worker = catalog.CatalogCache()
+        async with TestServer(app) as server:
+            monkeypatch.setattr(settings, "catalog_api_url", str(server.make_url("/api/hotel")))
+            for cache in (worker, worker, catalog.CatalogCache()):
+                assert (await cache.read(db)).hotel.name == payload["hotel"]["name"]
+                assert cache.expires == 1002
+            assert requests == 2
+            loader.assert_not_awaited()
+        clock += 2
+        assert (await worker.read(db)).room_types
+        loader.assert_awaited_once()

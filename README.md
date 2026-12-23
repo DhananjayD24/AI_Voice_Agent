@@ -112,6 +112,30 @@ deployment add TLS, individual staff authentication, a gateway with call
 abuse limits, and redaction of search parameters and authorization headers.
 Keep the worker and API private. Use synthetic customer details for testing.
 
+### Public hotel cache
+
+The first hotel overview or information request loads the public hotel details,
+FAQs, amenities, policies, room categories, base prices, table types and total
+inventory into memory. Later requests filter this snapshot in memory.
+`CATALOG_TTL_SECONDS` defaults to 300. The first read after expiry refreshes
+the data. Set it to 0 to disable caching or reduce it for frequent price changes.
+
+Compose points voice jobs at the API's public hotel snapshot. Each job reuses
+only its remaining lifetime. If the API is unreachable the worker reads
+PostgreSQL directly. Standalone tools use a process-local cache by default.
+For native Windows calls with the API running, set
+`$env:CATALOG_API_URL = "http://127.0.0.1:8000/api/hotel"` in the worker
+terminal before starting it. Only use a trusted API for the same hotel.
+
+Management edits can take up to the configured lifetime to reach a new
+request. Reload Hotel Overview to fetch the latest snapshot after expiry.
+For immediate invalidation between calls run `docker compose restart backend voice`.
+This restarts the worker and interrupts active calls.
+
+Availability, final quotes, reservation operations, personal refund estimates
+and callback records always use live data. No guest information goes into
+the shared cache. Redis is unnecessary for this deployment.
+
 ### Speech output
 
 The worker sends the first few complete words to the Sarvam streaming plugin
