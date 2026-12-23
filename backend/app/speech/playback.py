@@ -68,6 +68,7 @@ class Playback:
         self.endpoint = 0.0
         self.first_text = 0.0
         self.sent = False
+        self.text_finished = False
 
     def receive(self, kind: str, value: str) -> None:
         if kind == "speech" and value == "started":
@@ -76,6 +77,7 @@ class Playback:
             self.endpoint = perf_counter()
         elif kind == "response":
             if self.queue is None:
+                self.text_finished = False
                 self.sent = False
                 self.first_text = perf_counter()
                 self.queue = asyncio.Queue()
@@ -85,6 +87,7 @@ class Playback:
                 value = value.split(" Reference: ")[0]
             self.queue.put_nowait(value)
         elif kind == "response_end" and self.queue is not None:
+            self.text_finished = True
             self.queue.put_nowait(None)
 
     def interrupt(self) -> None:
@@ -101,44 +104,98 @@ class Playback:
                              return_exceptions=True)
 
     async def _phrases(self, queue: asyncio.Queue):
+        """Start on a few complete words. Keep subsequent chunks longer for prosody."""
         buffer = ""
-        while (part := await queue.get()) is not None:
-            # A complete short scripted response can use a single WebSocket turn.
+        first = True
+        deadline = None
+        while True:
+            try:
+                async with asyncio.timeout_at(deadline):
+                    part = await queue.get()
+            except TimeoutError:
+                # A tool or provider can pause mid-sentence. Only release complete words.
+                part = ""
+                deadline = None
+            if part is None:
+                if buffer.strip():
+                    yield buffer
+                return
             if not buffer and 20 <= len(part) <= 220 and part.rstrip().endswith(("?", "!", ".", "।")):
                 yield part
+                first = False
                 continue
             buffer += part
-            while True:
+            while buffer:
                 match = BREAK.search(buffer)
                 boundary = match.end() if match else 0
-                if not boundary and len(buffer) >= 90:
-                    boundary = buffer.rfind(" ", 40, 90)
-                if boundary <= 0:
-                    break
+                if not boundary:
+                    words = list(re.finditer(r"\S+\s+", buffer))
+                    target = 4 if first else 10
+                    if (len(words) >= target or len(buffer) >= (32 if first else 76)
+                            or not part):
+                        # Do not break up amounts, phone numbers or a rate with spaced units.
+                        for word in reversed(words):
+                            prefix = buffer[:word.end()].rstrip()
+                            if re.search(r"(?:\d|₹|/|\bINR|\bRs\.?)$", prefix, re.I):
+                                continue
+                            if len(prefix) >= 8:
+                                boundary = word.end()
+                                break
+                    if not boundary:
+                        if part and deadline is None and len(words) >= 2:
+                            deadline = asyncio.get_running_loop().time() + (.16 if first else .35)
+                        break
                 yield buffer[:boundary]
-                buffer = buffer[boundary:]
-        if buffer.strip():
-            yield buffer
+                buffer = buffer[boundary:].lstrip()
+                first = False
+                deadline = None
 
     async def _play(self, queue: asyncio.Queue) -> None:
-        try:
+        # At most one phrase ahead. Independent frame buffers preserve playback
+        # order even when the second request produces audio before the first.
+        slots = asyncio.Semaphore(2)
+        streams = asyncio.Queue()
+
+        async def produce(group: asyncio.TaskGroup) -> None:
             async for phrase in self._phrases(queue):
                 language = self.config.sarvam_tts_language
                 if language == "auto":
                     language = "hi-IN" if HINDI.search(phrase) else "en-IN"
                 text = spoken(phrase, language)
-                if not text:
+                if not any(ch.isalnum() for ch in text):
                     continue
+                await slots.acquire()
                 if language not in self.clients:
                     self.clients[language] = synthesizer(self.config, language)
-                await self._synthesize(self.clients[language], text, queue)
+                frames = asyncio.Queue(maxsize=16)
+                streams.put_nowait((frames, perf_counter()))
+                group.create_task(self._synthesize(self.clients[language], text, frames))
+            streams.put_nowait(None)
+
+        try:
+            async with asyncio.TaskGroup() as group:
+                group.create_task(produce(group))
+                while (item := await streams.get()) is not None:
+                    frames, started = item
+                    while (frame := await frames.get()) is not None:
+                        if not self.sent:
+                            now = perf_counter()
+                            self.report("speaking", "")
+                            log.info("tts_first_audio_ms=%.1f endpoint_to_audio_ms=%.1f "
+                                     "first_text_to_audio_ms=%.1f generation_open=%s",
+                                     (now - started) * 1000,
+                                     (now - (self.endpoint or self.first_text)) * 1000,
+                                     (now - self.first_text) * 1000, not self.text_finished)
+                            self.sent = True
+                        await self.output.capture_frame(frame)
+                    slots.release()
             if self.sent:
                 self.output.flush()
                 await self.output.wait_for_playout()
                 if queue is self.queue:
                     self.report("played", "")
-        except Exception as exc:
-            log.warning("synthesis_failed reason=%s", type(exc).__name__)
+        except ExceptionGroup as errors:
+            log.warning("synthesis_failed reason=%s", type(errors.exceptions[0]).__name__)
             if queue is self.queue:
                 self.output.clear_buffer()
                 self.report("audio_error", "Audio unavailable. Follow the transcript.")
@@ -146,10 +203,9 @@ class Playback:
             if queue is self.queue:
                 self.report("playback_end", "")
 
-    async def _synthesize(self, client: tts.TTS, text: str, queue: asyncio.Queue) -> None:
+    async def _synthesize(self, client: tts.TTS, text: str, frames: asyncio.Queue) -> None:
         timeout = self.config.tts_timeout_seconds
         options = APIConnectOptions(max_retry=0, timeout=timeout)
-        started = perf_counter()
         delivered = False
         for attempt in range(2):
             try:
@@ -161,18 +217,10 @@ class Playback:
                             event = await anext(stream, None)
                         if event is None:
                             break
-                        if queue is not self.queue:
-                            return
-                        if not self.sent:
-                            now = perf_counter()
-                            self.report("speaking", "")
-                            log.info("tts_first_audio_ms=%.1f endpoint_to_audio_ms=%.1f",
-                                     (now - started) * 1000,
-                                     (now - (self.endpoint or self.first_text)) * 1000)
-                            self.sent = True
                         delivered = True
-                        await self.output.capture_frame(event.frame)
+                        await frames.put(event.frame)
                 if delivered:
+                    await frames.put(None)
                     return
                 raise RuntimeError("No synthesized audio")
             except Exception as exc:

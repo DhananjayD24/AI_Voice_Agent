@@ -114,8 +114,12 @@ Keep the worker and API private. Use synthetic customer details for testing.
 
 ### Speech output
 
-The worker feeds completed phrases to the official Sarvam streaming plugin
-while generation continues. The default voice is Simran on Bulbul v3.
+The worker sends the first few complete words to the Sarvam streaming plugin
+while generation continues. It prepares up to one more phrase while the first
+plays, keeps audio in order and cancels both on interruption. During a pause,
+the first chunk can go out after 160 ms if there are enough complete words.
+Short answers may finish generating before the first audio arrives.
+The default voice is Simran on Bulbul v3.
 Configure `SARVAM_TTS_MODEL`, `SARVAM_TTS_VOICE`, `SARVAM_TTS_PACE`,
 optional `SARVAM_TTS_DICTIONARY_ID` for custom pronunciation and
 `SARVAM_TTS_LANGUAGE` (auto uses script and common Hindi words, or choose
@@ -123,7 +127,9 @@ hi-IN or en-IN). `TTS_TIMEOUT_SECONDS` bounds each audio wait. A transient
 failure before audio gets one retry. The transcript remains available on
 failure. Speech onset clears queued audio. Worker metrics include
 `tts_first_audio_ms` and `endpoint_to_audio_ms` up to the first audio frame
-before network transport. Reply text goes to Sarvam for synthesis.
+before network transport. Check `first_text_to_audio_ms` for the delay from
+the first text chunk. `generation_open=True` means the worker began sending
+audio before the response ended. Reply text goes to Sarvam for synthesis.
 
 ### Frontend development and tests
 
