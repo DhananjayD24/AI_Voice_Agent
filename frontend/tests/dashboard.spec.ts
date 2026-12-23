@@ -63,7 +63,8 @@ test("optional LiveKit call with silent virtual microphone",async ({page,context
   });
   await page.goto("/");
   await page.getByText("Start Call").click();
-  await expect(page.getByText("Listening",{exact:true})).toBeVisible({timeout:40000});
+  await expect(page.locator(".Arya p")).toContainText("Arya",{timeout:40000});
+  await expect(page.getByText("Listening",{exact:true})).toBeVisible({timeout:30000});
   await page.getByRole("button",{name:"Mute",exact:true}).click();
   await expect(page.getByRole("button",{name:"Unmute"})).toBeVisible();
   await page.getByText("End Call").click();

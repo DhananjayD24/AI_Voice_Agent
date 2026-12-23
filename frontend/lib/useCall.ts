@@ -84,6 +84,7 @@ export function useCall() {
       if (!active() || topic !== "arya.events" || !from?.isAgent) return;
       const {kind, value} = JSON.parse(new TextDecoder().decode(bytes));
       switch (kind) {
+        case "ended": end(); break;
         case "ready":
           worker = true;
           markReady();

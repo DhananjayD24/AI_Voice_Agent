@@ -16,8 +16,28 @@ docker compose ps
 This starts the [frontend](http://localhost:3000), the
 [FastAPI backend](http://localhost:8000/api/hotel) and the LiveKit voice worker
 together. The API link should return hotel information as JSON. For voice calls,
-open the frontend, click **Start Call**, allow microphone access and say
-“Hello” once Arya is listening.
+open the frontend, click **Start Call**, allow microphone access and wait for Arya's short greeting.
+Ask your question directly. Say “Goodbye”, “That's all” or “कॉल काट दो”
+to end the call after a brief farewell. **End Call** disconnects immediately.
+
+### Booking a room or table
+
+Give Arya the guest name, contact number, category, dates or dining time,
+quantity and guest count. Listen to the complete review, then say “Yes”,
+“Confirm” or “हाँ जी”. That confirmation saves a new reservation to the
+configured database. Use a test database for practice. The price and availability
+are checked again when saving. A correction requires a new review.
+Copy the reference from the transcript before hanging up. There is no OTP step.
+Private guest lookups, changes and cancellations require verified ownership.
+Ask reception for help with those operations.
+
+### Checking reservations as staff
+
+Open **Bookings**. In your local `backend/.env`, copy only the value after
+`DASHBOARD_KEY=` and paste it into **Staff key**. Click **Unlock** and
+search by booking reference, name or phone. Use the reservation type and
+status filters, then **Refresh** if needed. Click **Lock staff views** when done.
+Keep this key private. A blank key disables both staff views.
 
 Use `docker compose logs --tail 50 backend voice frontend` to troubleshoot.
 Run `docker compose down` from the same folder to stop all three services.
@@ -74,14 +94,13 @@ creation and dependency installation commands if dependencies are unchanged.
    [the dashboard](http://localhost:3000) when all three services are running.
    The browser handles the microphone on Windows. No container device mapping
    is needed. Use headphones, allow microphone access, click **Start Call** and
-   say “Hello” when Listening appears. Ask about room rates, interrupt Arya,
+   wait for the automatic greeting. Ask about room rates, interrupt Arya,
    try mute and end the call. A new call starts with a fresh transcript.
 5. Open Hotel Overview for property data. Enter the staff key in Bookings
    or Callback Requests. The key stays in page memory until locked or reloaded.
    Staff views refresh every 15 seconds and on demand. Times use IST.
-   The browser does not issue trusted identity or approval claims. Spoken
-   instructions cannot authorize protected operations. See the trusted host
-   requirements below before enabling real guest writes.
+   Only a clear response to a completed voice review can authorize a new
+   reservation. This is not proof of identity for accessing existing bookings.
 6. Use `docker compose down` to stop. The external database is unaffected.
 
 The Next.js server proxies four same-origin API paths to the internal API.
@@ -114,7 +133,7 @@ production check. To test the running site from that directory install
 Chromium with `npx playwright install chromium` or set `CHROME_PATH` to a
 local Chrome executable. Run `npm test`. Optionally supply `DASHBOARD_KEY`
 in the test process environment for read-only staff checks and `TEST_ROOM=1`
-to join a real LiveKit room with a silent virtual microphone. Keep test
+to join a real LiveKit room with a silent virtual microphone. The automatic greeting uses TTS credits. Keep test
 artifacts private.
 
 ## Microphone input and spoken replies
@@ -167,13 +186,14 @@ the process after edits. Keep keys local.
 | STT_TIMEOUT_SECONDS | 5 seconds for Sarvam connection and separately for finalization after silence |
 | STT_FALLBACK_SECONDS | 10 seconds for one Whisper request |
 
-Try saying "Hello", then "कल के लिए two guests का Deluxe Room चाहिए".
+After the greeting, try saying "कल के लिए two guests का Deluxe Room चाहिए".
 Pause briefly before the guest count. Check speech start and end events,
 provider, partial previews when available, one final transcript per utterance,
 tool status, endpoint-to-result time and LLM first-event time. Speak again
-during a long reply to interrupt. The first greeting looks up the name directly
-without an LLM completion. Spoken approval alone cannot verify identity or
-authorize a database write.
+during a long reply to interrupt. The greeting looks up the property name during
+connection without an LLM completion. A slow lookup falls back to a short
+generic greeting. As in the browser, a confirmed new reservation writes to
+the configured database.
 
 Silero runs locally. The first speech event includes pre-roll. Each subsequent
 inference frame goes to the live Sarvam socket while Silero continues listening.

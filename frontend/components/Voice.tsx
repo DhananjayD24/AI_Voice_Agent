@@ -48,7 +48,7 @@ export function Voice({call:c}: {call:ReturnType<typeof useCall>}) {
       <div className="center">
         {c.room ? <RoomContext.Provider value={c.room}><Audio/></RoomContext.Provider> : <Orb/>}
         <h2>Arya</h2>
-        <p>{c.muted ? "Microphone muted" : c.connected ? "Say hello or ask a question" : "AI voice receptionist"}</p>
+        <p>{c.muted ? "Microphone muted" : c.connected ? "Ask about rooms, dining or your stay" : "AI voice receptionist"}</p>
       </div>
       <div className="actions">
         {c.error && <p role="alert">{c.error}</p>}
@@ -65,7 +65,7 @@ export function Voice({call:c}: {call:ReturnType<typeof useCall>}) {
       <div className="log" ref={scroll} role="log">
         {!c.lines.length && !c.partial && <div className="empty">
           <span><MessageCircleMore size={37}/></span>
-          <h4>{c.connected?"Say hello to Arya":"No conversation yet"}</h4>
+          <h4>{c.connected?"Arya is joining you":"No conversation yet"}</h4>
           <p>{c.connected?"Your words will appear here as you speak.":"Start a call to see your conversation with Arya here in real time."}</p>
         </div>}
         {c.lines.map((line,i)=><div className={line.who} key={i}><strong>{line.who==="Arya" && <AudioLines size={16}/>}{line.who}</strong><p>{line.text}</p></div>)}

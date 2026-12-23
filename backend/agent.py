@@ -68,6 +68,10 @@ async def entrypoint(ctx: JobContext) -> None:
             sender = tasks.create_task(send_replies(ctx, identity, replies)) if identity else None
             try:
                 await run_input(pipeline, ctx.room, identity)
+                if identity and ctx.room.isconnected() and identity in ctx.room.remote_participants:
+                    await ctx.room.local_participant.publish_data(
+                        json.dumps({"kind": "ended", "value": ""}), reliable=True,
+                        destination_identities=[identity], topic="arya.events")
             finally:
                 if sender:
                     sender.cancel()
