@@ -60,7 +60,7 @@ Use **Docker Desktop with Compose 2.30 or newer**, Git, a microphone and a Postg
 ### 1. Clone and configure the project
 
 ```powershell
-git clone --branch perf/arya-token-budget https://github.com/DhananjayD24/AI_Voice_Agent.git
+git clone https://github.com/DhananjayD24/AI_Voice_Agent.git
 Set-Location AI_Voice_Agent
 Copy-Item backend/.env.example backend/.env
 ```
@@ -95,6 +95,22 @@ docker compose run --rm --no-deps --build backend python -m scripts.refresh_cata
 ```
 
 This creates `backend/data/catalog/hotel.json`. The API and voice worker share this file. New bookings and callbacks do not require a catalog refresh.
+
+#### Deploying the API to Render
+
+Render needs its own catalog because Git and the Docker build exclude the
+generated file. Set the service root to `backend` and configure `DATABASE_URL`
+for the populated database. Docker uses the included Dockerfile. For a
+native Python service, use this **Start Command**.
+
+```sh
+uvicorn app.main:app --host 0.0.0.0 --port $PORT --no-access-log
+```
+
+On Render, FastAPI creates a missing catalog at startup using a read-only
+database transaction. Existing snapshots still require a manual refresh. Check
+`/api/hotel` for HTTP 200 before configuring the frontend. A separately hosted
+voice worker also needs its own export before it starts.
 
 ### 3. Start the application
 
