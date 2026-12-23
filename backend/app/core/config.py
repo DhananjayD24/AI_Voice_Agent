@@ -12,6 +12,8 @@ class Settings(BaseSettings):
         hide_input_in_errors=True, extra="ignore",
     )
     database_url: SecretStr = SecretStr("")
+    docker_database_url: SecretStr = SecretStr("")
+    use_docker_database: bool = False
     app_env: str = "development"
     app_name: str = "Hotel Voice Agent"
     debug: bool = False
@@ -46,7 +48,8 @@ class Settings(BaseSettings):
 
     def postgres_url(self) -> URL:
         try:
-            url = make_url(self.database_url.get_secret_value())
+            raw = self.docker_database_url.get_secret_value() if self.use_docker_database else ""
+            url = make_url(raw or self.database_url.get_secret_value())
             if url.drivername not in ("postgres", "postgresql", "postgresql+asyncpg"):
                 raise ValueError
             query = dict(url.query)

@@ -46,7 +46,7 @@ async def send_replies(ctx: JobContext, identity: str, queue: asyncio.Queue) -> 
             await writer.aclose()
 
 
-@server.rtc_session()
+@server.rtc_session(agent_name=settings.livekit_agent_name)
 async def entrypoint(ctx: JobContext) -> None:
     identity = None
     replies = asyncio.Queue()
