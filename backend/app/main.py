@@ -11,7 +11,8 @@ app.include_router(router)
 
 @app.exception_handler(ToolError)
 async def unavailable(_: Request, exc: ToolError):
-    return JSONResponse(status_code=404, content={"detail": exc.message})
+    status = 503 if exc.code == "CATALOG_UNAVAILABLE" else 404
+    return JSONResponse(status_code=status, content={"detail": exc.message})
 
 
 @app.exception_handler(Exception)

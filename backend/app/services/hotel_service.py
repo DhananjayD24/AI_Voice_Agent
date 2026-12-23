@@ -16,9 +16,9 @@ async def hotel(db: AsyncSession) -> HotelInfo:
     return row
 
 
-async def info(db: AsyncSession, request: Topic) -> dict:
+async def info(db: AsyncSession | None, request: Topic) -> dict:
     """Search only stored fields and FAQ entries, never generate missing answers."""
-    data = (await catalog.cache.read(db)).hotel.model_dump()
+    data = (await catalog.read()).hotel.model_dump()
     if not request.topic:
         return data
     key = request.topic.lower().replace("-", "_").replace(" ", "_")
@@ -43,8 +43,8 @@ async def info(db: AsyncSession, request: Topic) -> dict:
     return result
 
 
-async def rooms(db: AsyncSession, request: Rooms) -> dict:
-    rows = (await catalog.cache.read(db)).room_types
+async def rooms(db: AsyncSession | None, request: Rooms) -> dict:
+    rows = (await catalog.read()).room_types
     if request.guest_count:
         rows = [r for r in rows if r.capacity >= request.guest_count]
     if request.max_price_per_night is not None:
@@ -55,8 +55,8 @@ async def rooms(db: AsyncSession, request: Rooms) -> dict:
     return {"room_types": rows}
 
 
-async def tables(db: AsyncSession, request: Tables) -> dict:
-    rows = (await catalog.cache.read(db)).table_types
+async def tables(db: AsyncSession | None, request: Tables) -> dict:
+    rows = (await catalog.read()).table_types
     return {"table_types": [t for t in rows if t.capacity >= (request.guest_count or 1)]}
 
 
@@ -99,10 +99,11 @@ def estimate(h: HotelInfo | Hotel, kind: str, booking: Booking | None = None) ->
     raise ToolError("POLICY_UNAVAILABLE", "Contact reception for the applicable policy.")
 
 
-async def policy(db: AsyncSession, request: Policy) -> dict:
+async def policy(db: AsyncSession | None, request: Policy) -> dict:
     if not request.booking_reference:
-        snapshot = await catalog.cache.read(db)
+        snapshot = await catalog.read()
         return estimate(snapshot.hotel, request.booking_type).model_dump(exclude_none=True)
     # A personal refund must use current rules and verified ownership.
+    assert db is not None
     booking = await owned(db, request.booking_reference, kind=request.booking_type)
     return estimate(await hotel(db), request.booking_type, booking).model_dump(exclude_none=True)

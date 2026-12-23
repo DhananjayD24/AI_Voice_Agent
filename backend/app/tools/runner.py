@@ -1,4 +1,5 @@
-﻿from functools import wraps
+from contextlib import nullcontext
+from functools import wraps
 from inspect import signature
 from typing import Any, Awaitable, Callable
 
@@ -13,8 +14,9 @@ Service = Callable[[AsyncSession, Any], Awaitable[Result]]
 Tool = Callable[..., Awaitable[Result]]
 
 
-def tool(schema: type[Input], service: Service, message: str) -> Callable[[Tool], Tool]:
-    """Validate the public signature, then run one service in one transaction."""
+def tool(schema: type[Input], service: Service, message: str, *,
+         database: bool | Callable[[Input], bool] = True) -> Callable[[Tool], Tool]:
+    """Validate the public signature, then open a transaction only for live operations."""
     def decorate(fn: Tool) -> Tool:
         parameters = signature(fn)
 
@@ -26,9 +28,14 @@ def tool(schema: type[Input], service: Service, message: str) -> Callable[[Tool]
                 return Response(success=False, error_code="INVALID_INPUT",
                                 message="Check the supplied parameters.", data={}).model_dump()
             try:
-                from app.db.session import Session
+                needs_db = database(request) if callable(database) else database
+                if needs_db:
+                    from app.db.session import Session
+                    transaction = Session.begin()
+                else:
+                    transaction = nullcontext(None)
 
-                async with Session.begin() as session:
+                async with transaction as session:
                     data = await service(session, request)
                     result = Response(success=True, message=message, data=data)
                     return result.model_dump(mode="json", exclude_none=True)

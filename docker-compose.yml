@@ -15,8 +15,6 @@ services:
     build: ./backend
     environment:
       USE_DOCKER_DATABASE: "true"
-      CATALOG_API_URL: "http://backend:8000/api/hotel"
-    depends_on: [backend]
     volumes:
       - ./backend/data/catalog:/app/data/catalog:ro
     init: true

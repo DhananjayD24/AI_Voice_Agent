@@ -1,4 +1,4 @@
-﻿from collections import defaultdict
+from collections import defaultdict
 from datetime import datetime, timedelta
 from uuid import UUID
 
@@ -8,7 +8,8 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.models import Booking, HotelInfo, RoomType, TableType
 from app.schemas.availability import Meal, RoomOption, RoomSearch, Stay, TableOption, TableSearch
 from .context import IST, ToolError, now
-from .hotel_service import hotel
+from app.schemas.hotel import Hotel, Room, Table
+from . import catalog
 
 Event = tuple[datetime, int]
 
@@ -44,14 +45,14 @@ async def occupancy(db: AsyncSession, ids: list[UUID], start: datetime, end: dat
     return events
 
 
-def stay_period(h: HotelInfo, request: Stay) -> tuple[datetime, datetime]:
+def stay_period(h: HotelInfo | Hotel, request: Stay) -> tuple[datetime, datetime]:
     if request.check_in < now().date() or request.check_out <= request.check_in:
         raise ToolError("INVALID_DATE_RANGE", "Choose a non-past arrival and a later checkout.")
     return (datetime.combine(request.check_in, h.check_in_time, IST),
             datetime.combine(request.check_out, h.check_out_time, IST))
 
 
-def meal_period(h: HotelInfo, request: Meal) -> tuple[datetime, datetime, datetime]:
+def meal_period(h: HotelInfo | Hotel, request: Meal) -> tuple[datetime, datetime, datetime]:
     start = datetime.combine(request.reservation_date, request.reservation_time, IST)
     if start <= now():
         raise ToolError("INVALID_DATE_RANGE", "Choose a future reservation.")
@@ -62,7 +63,7 @@ def meal_period(h: HotelInfo, request: Meal) -> tuple[datetime, datetime, dateti
     return start, opening, closing
 
 
-def room_option(row: RoomType, request: Stay, events: list[Event]) -> RoomOption:
+def room_option(row: RoomType | Room, request: Stay, events: list[Event]) -> RoomOption:
     start = datetime.combine(request.check_in, datetime.min.time(), IST)
     nights = (request.check_out - request.check_in).days
     count = free(row.total_count, events, start, start + timedelta(days=nights))
@@ -72,7 +73,7 @@ def room_option(row: RoomType, request: Stay, events: list[Event]) -> RoomOption
                       total_amount=row.rate_per_night * nights * request.quantity)
 
 
-def table_option(row: TableType, request: Meal, events: list[Event], start: datetime) -> TableOption:
+def table_option(row: TableType | Table, request: Meal, events: list[Event], start: datetime) -> TableOption:
     duration = row.reservation_duration_minutes
     count = free(row.total_count, events, start, start + timedelta(minutes=duration))
     return TableOption(table_type_id=row.id, name=row.name, capacity=row.capacity,
@@ -85,11 +86,11 @@ def matches(name: str, term: str | None) -> bool:
 
 
 async def rooms(db: AsyncSession, request: RoomSearch) -> dict:
-    start, end = stay_period(await hotel(db), request)
-    query = select(RoomType).order_by(RoomType.rate_per_night)
+    snapshot = await catalog.read()
+    start, end = stay_period(snapshot.hotel, request)
+    rows = snapshot.room_types
     if request.max_price_per_night is not None:
-        query = query.where(RoomType.rate_per_night <= request.max_price_per_night)
-    rows = (await db.scalars(query)).all()
+        rows = [r for r in rows if r.rate_per_night <= request.max_price_per_night]
     suitable = [r for r in rows if r.capacity * request.quantity >= request.guest_count]
     events = await occupancy(db, [r.id for r in suitable], start, end, rooms=True)
     options = [room_option(r, request, events[r.id]) for r in suitable]
@@ -104,9 +105,9 @@ async def rooms(db: AsyncSession, request: RoomSearch) -> dict:
 
 
 async def tables(db: AsyncSession, request: TableSearch) -> dict:
-    start, opening, closing = meal_period(await hotel(db), request)
-    rows = [r for r in await db.scalars(select(TableType).order_by(TableType.capacity))
-            if matches(r.name, request.table_type)]
+    snapshot = await catalog.read()
+    start, opening, closing = meal_period(snapshot.hotel, request)
+    rows = [r for r in snapshot.table_types if matches(r.name, request.table_type)]
     suitable = [r for r in rows if r.capacity * request.quantity >= request.guest_count]
     if rows and not suitable:
         raise ToolError("CAPACITY_EXCEEDED", "Increase the table quantity.")

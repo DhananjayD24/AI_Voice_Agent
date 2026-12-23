@@ -5,7 +5,9 @@ LiveKit for two-way audio and FastAPI for property details and staff records.
 
 ## Quick start with Docker Desktop
 
-If `backend/.env` and the database are already configured, open Docker Desktop
+On first installation, complete [setup](#first-time-setup) and
+[export the hotel catalog](#manual-hotel-catalog-refresh) once.
+For subsequent starts, open Docker Desktop
 and run these commands in PowerShell from the `AI_Voice_Agent` folder.
 
 ```powershell
@@ -90,7 +92,8 @@ creation and dependency installation commands if dependencies are unchanged.
    one LiveKit project. Use the same `LIVEKIT_AGENT_NAME` on API and worker.
    Set `DASHBOARD_KEY` to a long random secret for staff. Leave it blank
    to deny all staff access. Use unquoted values and keep the file private.
-4. From the repository root run `docker compose up --build`. Open
+4. Complete the [manual catalog export](#manual-hotel-catalog-refresh) once.
+   From the repository root run `docker compose up --build`. Open
    [the dashboard](http://localhost:3000) when all three services are running.
    The browser handles the microphone on Windows. No container device mapping
    is needed. Use headphones, allow microphone access, click **Start Call** and
@@ -112,29 +115,39 @@ deployment add TLS, individual staff authentication, a gateway with call
 abuse limits, and redaction of search parameters and authorization headers.
 Keep the worker and API private. Use synthetic customer details for testing.
 
-### Public hotel cache
+### Manual hotel catalog refresh
 
-The first hotel overview or information request loads the public hotel details,
-FAQs, amenities, policies, room categories, base prices, table types and total
-inventory into memory. Later requests filter this snapshot in memory.
-`CATALOG_TTL_SECONDS` defaults to 300. The first read after expiry refreshes
-the data. Set it to 0 to disable caching or reduce it for frequent price changes.
+Arya, the text console and `GET /api/hotel` read **`backend/data/catalog/hotel.json`**
+for hotel details, hours, amenities, FAQs, general cancellation rules, room
+and table categories, total inventory and published prices. There is no
+expiration, background refresh or database fallback. Restarting Docker leaves
+this file alone.
 
-Compose points voice jobs at the API's public hotel snapshot. Each job reuses
-only its remaining lifetime. If the API is unreachable the worker reads
-PostgreSQL directly. Standalone tools use a process-local cache by default.
-For native Windows calls with the API running, set
-`$env:CATALOG_API_URL = "http://127.0.0.1:8000/api/hotel"` in the worker
-terminal before starting it. Only use a trusted API for the same hotel.
+Run this **once on a fresh installation** after the database is populated,
+and again only when you want to publish new information. From the project root
+with Docker Desktop running, use
 
-Management edits can take up to the configured lifetime to reach a new
-request. Reload Hotel Overview to fetch the latest snapshot after expiry.
-For immediate invalidation between calls run `docker compose restart backend voice`.
-This restarts the worker and interrupts active calls.
+```powershell
+docker compose run --rm --no-deps --build backend python -m scripts.refresh_catalog
+```
 
-Availability, final quotes, reservation operations, personal refund estimates
-and callback records always use live data. No guest information goes into
-the shared cache. Redis is unnecessary for this deployment.
+For native Windows development, the same script runs from `backend` with
+`& .\.venv\Scripts\python.exe -m scripts.refresh_catalog`. It uses
+`DATABASE_URL` locally and the configured Docker connection in Compose.
+Use the database for the same property in both environments.
+
+The script reads the three public tables in a single read-only transaction,
+validates the JSON and replaces the file atomically. Failed exports preserve
+the old file. Both containers share the host directory. New requests see
+the replacement immediately. Reload the dashboard to update the page.
+The generated file stays out of Git and image builds. A missing or malformed
+file returns an unavailable response until you refresh it manually.
+
+Availability searches combine the published inventory with live booking
+occupancy. Always publish changes to hours, inventory, policies or pricing
+before quoting guests. Booking reviews and writes still validate the live
+price and capacity. Private bookings, personal refund estimates and callbacks
+remain live and never enter this file.
 
 ### Speech output
 
@@ -220,7 +233,7 @@ After the greeting, try saying "कल के लिए two guests का Deluxe
 Pause briefly before the guest count. Check speech start and end events,
 provider, partial previews when available, one final transcript per utterance,
 tool status, endpoint-to-result time and LLM first-event time. Speak again
-during a long reply to interrupt. The greeting looks up the property name during
+during a long reply to interrupt. The greeting reads the local catalog during
 connection without an LLM completion. A slow lookup falls back to a short
 generic greeting. As in the browser, a confirmed new reservation writes to
 the configured database.
@@ -288,7 +301,7 @@ Use the [Supabase Connect panel](https://supabase.com/docs/guides/database/conne
 to get the Session pooler URL on port 5432 if the direct host is IPv6-only and
 Docker reports network unreachable. Copy the whole pooler URL, including its
 project-specific username, and use the percent-encoded database password.
-A database error produces a generic greeting and a safe tool error.
+The greeting uses the local catalog. Missing data produces a generic greeting.
 
 From the repository root, run the following commands.
 
@@ -387,6 +400,7 @@ docker compose run --rm backend alembic upgrade head
 docker compose run --rm backend alembic current
 docker compose run --rm backend python -m scripts.seed
 docker compose run --rm backend python -m scripts.seed
+docker compose run --rm --no-deps backend python -m scripts.refresh_catalog
 docker compose up -d backend
 docker compose ps
 docker compose down

@@ -50,7 +50,7 @@ def room_options(identity: str | None = None) -> room_io.RoomOptions:
 
 
 async def property_name(call) -> str | None:
-    # Overlap the lookup with RTC setup. Don't block first audio on a slow DB.
+    # Read the local snapshot while RTC connects. Bound filesystem delays.
     try:
         async with asyncio.timeout(1.5):
             info = await call.state.invoke(call.registry, "get_hotel_info", '{"topic":"name"}')
