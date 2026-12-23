@@ -169,3 +169,34 @@ async def test_only_clear_farewells_end_the_call():
         assert farewell(message)
     for message in ("thanks", "don't hang up", "bye, one more question", "cancel my booking"):
         assert not farewell(message)
+
+
+@pytest.mark.parametrize("parts,expected", [
+    (["किस तारीख और समय पर आप टेबल बुक करना चाहेंगे? कृपया दिन (YYYY-MM-DD) बताइए।"],
+     "किस दिन और कितने बजे?"),
+    (["कितने मेह", "मान होंगे और आप कितनी टेबल चाहते हैं?", "उदा. 4 बताइए।"],
+     "कितने लोग आएँगे?"),
+    (["Please give the date (YYYY-MM-DD) and time (HH:MM, 24 hours)."], "What day and time?"),
+    (["What time ", "(HH:MM, 24-hour format)? For example, 19:00."], "What time?"),
+    (["कितने बजे ", "(HH:MM, 24-घंटे) आएँगे?"], "कितने बजे?"),
+    (["Reception is open 24 hours."], "Reception is open 24 hours."),
+    (["Information is available."], "Information is available."),
+    (["किस डेट और टाइम पर टेबल चाहिए?"], "किस दिन और कितने बजे?"),
+    (["मैं देख", "ता हूँ।"], "मैं देखती हूँ।"),
+    (["Main dekhta ", "hu."], "Main dekhti hoon."),
+    (["How many guests? How many people? For example, four."], "How many guests?"),
+])
+async def test_short_spoken_questions(parts, expected):
+    model = Script("groq", parts)
+    async with Call(Providers([model], 1)) as call:
+        assert await turn(call, "Table booking") == expected
+        assert call.history.messages()[-1].text_content == expected
+
+
+async def test_question_ends_turn_before_unneeded_tool_and_failure():
+    model = Script("groq", ["कितने मेहमान होंगे? कृपया संख्या बताइए।",
+                            tool("get_table_types")], [APIConnectionError()])
+    async with Call(Providers([model], 1)) as call:
+        assert await turn(call, "आज रात 9 बजे टेबल चाहिए") == "कितने लोग आएँगे?"
+        assert len(model.requests) == 1
+        assert not call.state.results

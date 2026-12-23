@@ -14,6 +14,7 @@ from app.core.config import settings
 from .prompt import instructions
 from .providers import Providers, build_providers
 from app.services.context import ToolError
+from .reply import Reply
 from .review import Review, decision, review
 from .tools import CallTools
 
@@ -221,29 +222,42 @@ class Call:
             for _ in range(MAX_ROUNDS):
                 calls = []
                 chunks = []
+                response = Reply()
                 complete = False
                 requested = perf_counter()
+                waiting_for_event = True
                 try:
                     async with asyncio.timeout(self.providers.timeout * len(self.providers.models) + 15):
                         async with self.providers.chat(
                             chat_ctx=self.history.copy(), tools=list(self.registry.values())
                         ) as stream:
                             async for chunk in stream:
-                                if chunk.has_response() and not chunks and not calls:
+                                if waiting_for_event and chunk.has_response():
+                                    waiting_for_event = False
                                     log.info("llm_first_event_ms=%.1f model=%s",
                                              (perf_counter() - requested) * 1000,
                                              self.providers.model)
                                 if delta := chunk.delta:
                                     if delta.content:
-                                        chunks.append(delta.content)
-                                        emit(delta.content)
+                                        if part := response.feed(delta.content):
+                                            chunks.append(part)
+                                            emit(part)
+                                        if response.asked:
+                                            break
                                     calls.extend(delta.tool_calls)
+                            if tail := response.finish():
+                                chunks.append(tail)
+                                emit(tail)
                     complete = True
                 finally:
                     if chunks:
                         self.history.add_message(role="assistant", content="".join(chunks),
                                                  interrupted=not complete)
                 log.info("response_provider model=%s", self.providers.model)
+                # A question hands the turn back to the caller. Never run a
+                # speculative tool round or append a second answer after it.
+                if response.asked:
+                    return
                 if not calls:
                     if not chunks:
                         reply(unavailable)
@@ -276,6 +290,8 @@ class Call:
             raise
         except Exception as exc:
             log.warning("response_unavailable reason=%s", type(exc).__name__)
+            if not first and not action_result:
+                return
             if action_result:
                 reply(action_result["message"])
             else:

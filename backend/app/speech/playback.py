@@ -26,10 +26,21 @@ def spoken(text: str, language: str) -> str:
             return match[0]
         return f"{value.day} {value:%B %Y}"
 
+    def clock(match: re.Match) -> str:
+        hour, minute = int(match[1]), int(match[2])
+        if language == "hi-IN":
+            period = "सुबह" if 4 <= hour < 12 else "दोपहर" if 12 <= hour < 16 else "शाम" if 16 <= hour < 20 else "रात"
+            minutes = f"बजकर {minute} मिनट" if minute else "बजे"
+            return f"{period} {hour % 12 or 12} {minutes}"
+        minutes = f":{minute:02d}" if minute else ""
+        return f"{hour % 12 or 12}{minutes} {'AM' if hour < 12 else 'PM'}"
+
     def price(match: re.Match) -> str:
         amount = match[1].replace(",", "")
         return amount.removesuffix(".00") + (" रुपये" if language == "hi-IN" else " rupees")
 
+    text = re.sub(r"(?<![\d:])([01]?\d|2[0-3]):([0-5]\d)(?![\d:]|\s*[ap]\.?m\.?)",
+                  clock, text, flags=re.I)
     rate = "प्रति रात" if language == "hi-IN" else "per night"
     text = re.sub(r"(?i)(?:₹|INR|Rs\.?)?\s*(\d[\d,]*(?:\.\d+)?)\s*(?:/|slash)\s*(?:night|रात)(?=\s|[.,!?।]|$)",
                   lambda m: " " + price(m) + " " + rate, text)

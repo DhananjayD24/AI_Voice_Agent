@@ -43,6 +43,9 @@ def player():
 
 
 def test_pronunciation():
+    assert spoken("21:00", "hi-IN") == "रात 9 बजे"
+    assert spoken("21:30", "en-IN") == "9:30 PM"
+    assert spoken("09:30 PM", "en-IN") == "09:30 PM"
     assert spoken("₹5,000/night", "en-IN") == "5000 rupees per night"
     assert spoken("5000 / night", "en-IN") == "5000 rupees per night"
     assert spoken("INR 5000 slash night", "hi-IN") == "5000 रुपये प्रति रात"
