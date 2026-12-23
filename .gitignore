@@ -18,3 +18,4 @@ dist/
 *.log
 backend/data/catalog/*
 !backend/data/catalog/.gitkeep
+/PROJECT_HANDOFF.md
