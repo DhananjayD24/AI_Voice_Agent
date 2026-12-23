@@ -7,6 +7,7 @@ from time import perf_counter
 from livekit import rtc
 from livekit.agents import vad
 
+from app.agent.review import decision
 from app.agent.session import Call
 from app.core.config import Settings
 from .closing import farewell
@@ -21,6 +22,7 @@ class VoiceInput:
         self.config = config
         self.report = report
         self._generation = 0
+        self._consent = None
         self._results: asyncio.Queue[tuple[int, asyncio.Task] | None] = asyncio.Queue()
 
     async def _respond(self) -> None:
@@ -45,7 +47,10 @@ class VoiceInput:
                 continue
             started = perf_counter()
             first = True
-            async with aclosing(self.call.stream(message)) as parts:
+            consent, self._consent = self._consent, None
+            if decision(message) != "approve":
+                consent = None
+            async with aclosing(self.call.stream(message, confirmation_id=consent)) as parts:
                 async for part in parts:
                     if generation != self._generation:
                         break
@@ -71,6 +76,8 @@ class VoiceInput:
                     async for event in detector:
                         if event.type == vad.VADEventType.START_OF_SPEECH and active is None:
                             self._generation += 1
+                            self._consent = self.call.played_review
+                            self.call.played_review = None
                             self.report("speech", "started")
                             self.call.touch()
                             active = Utterance(self.models, self.config, self.report)

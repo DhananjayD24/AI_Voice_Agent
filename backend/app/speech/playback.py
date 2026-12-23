@@ -13,7 +13,7 @@ from app.core.config import Settings
 from .recognition import Report
 
 log = logging.getLogger("arya.speech")
-BREAK = re.compile(r"(?<!\d)[.!?।](?=\s|$)|(?<=\d)[.!?।](?=\s)|[;:\n](?=\s)|,\s+")
+BREAK = re.compile(r"(?<!\d)[.!?।](?=\s|$)|(?<=\d)[.!?।](?=\s)|[;:\n](?=\s)")
 HINDI = re.compile(r"[\u0900-\u097f]|\b(aap|aapka|hai|hain|chahiye|ji|kya|namaste|liye)\b", re.I)
 
 
@@ -80,6 +80,9 @@ class Playback:
                 self.first_text = perf_counter()
                 self.queue = asyncio.Queue()
                 self.task = asyncio.create_task(self._play(self.queue))
+            # Keep the long reference visible without reading sixteen characters.
+            if value.startswith(("Booking confirmed. Reference: ", "बुकिंग हो गई। Reference: ")):
+                value = value.split(" Reference: ")[0]
             self.queue.put_nowait(value)
         elif kind == "response_end" and self.queue is not None:
             self.queue.put_nowait(None)
@@ -100,6 +103,10 @@ class Playback:
     async def _phrases(self, queue: asyncio.Queue):
         buffer = ""
         while (part := await queue.get()) is not None:
+            # A complete short scripted response can use a single WebSocket turn.
+            if not buffer and 20 <= len(part) <= 220 and part.rstrip().endswith(("?", "!", ".", "।")):
+                yield part
+                continue
             buffer += part
             while True:
                 match = BREAK.search(buffer)
@@ -128,6 +135,8 @@ class Playback:
             if self.sent:
                 self.output.flush()
                 await self.output.wait_for_playout()
+                if queue is self.queue:
+                    self.report("played", "")
         except Exception as exc:
             log.warning("synthesis_failed reason=%s", type(exc).__name__)
             if queue is self.queue:

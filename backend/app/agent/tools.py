@@ -3,6 +3,7 @@ import inspect
 import json
 import logging
 from dataclasses import dataclass, field
+from decimal import Decimal
 from time import perf_counter
 from uuid import UUID, uuid4
 
@@ -32,6 +33,7 @@ class CallTools:
     pending: Pending | None = None
     verified_phone: str | None = None
     approved: Pending | None = None
+    total: Decimal | None = None
 
     def verify(self, verified_phone: str) -> None:
         """Host only. Call after an external identity check."""
@@ -48,6 +50,7 @@ class CallTools:
 
     def decline(self) -> None:
         self.pending = self.approved = None
+        self.total = None
 
     def clear(self) -> None:
         self.customer.clear()
@@ -70,6 +73,7 @@ class CallTools:
             approved = self.approved
             context = ExecutionContext(
                 verified_phone=self.verified_phone,
+                total=self.total if approved else None,
                 approved=approved.request if approved else None,
                 request_id=approved.request_id if approved else None,
             )

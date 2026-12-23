@@ -64,6 +64,7 @@ async def run_input(pipeline: VoiceInput, room: rtc.Room, identity: str | None) 
     async with input_session(pipeline) as session:
         disconnected = asyncio.Event()
         session.on("close", lambda _: disconnected.set())
+        pipeline.call.voice = True
         async with asyncio.TaskGroup() as startup:
             name = startup.create_task(property_name(pipeline.call))
             await session.start(agent=Receptionist(pipeline), room=room,
@@ -73,6 +74,8 @@ async def run_input(pipeline: VoiceInput, room: rtc.Room, identity: str | None) 
 
         def playback_event(kind: str, value: str) -> None:
             report(kind, value)
+            if kind == "played" and pipeline.call.review:
+                pipeline.call.played_review = pipeline.call.review.request_id
             if kind == "playback_end" and closing:
                 disconnected.set()
 

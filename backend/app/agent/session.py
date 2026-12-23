@@ -13,6 +13,8 @@ from livekit.agents import llm
 from app.core.config import settings
 from .prompt import instructions
 from .providers import Providers, build_providers
+from app.services.context import ToolError
+from .review import Review, decision, review
 from .tools import CallTools
 
 log = logging.getLogger("arya.call")
@@ -37,6 +39,8 @@ class Call:
         self._timer: asyncio.TimerHandle | None = None
         self._first = True
         self.voice = False
+        self.review: Review | None = None
+        self.played_review: UUID | None = None
         self._arm()
 
     @classmethod
@@ -79,6 +83,8 @@ class Call:
             self._timer.cancel()
         await self.interrupt()
         self.history.items.clear()
+        self.review = None
+        self.played_review = None
         self.state.clear()
         self.registry.clear()
         if self.providers:
@@ -172,15 +178,37 @@ class Call:
                     return
                 emit(" ")
             self.history.add_message(role="user", content=text)
+            previous, self.review = self.review, None
+            self.played_review = None
+            if previous and not self.state.approved:
+                if decision(text) == "approve":
+                    # Interrupted or failed audio cannot grant consent. Replay the exact review.
+                    self.review = previous
+                    reply(previous.message)
+                    return
+                self.state.decline()
+                if decision(text) == "decline":
+                    reply("बुकिंग नहीं की गई।" if previous.hindi else "No booking made.")
+                    return
             if self.voice and HELLO.fullmatch(text):
                 reply("जी, बताइए।" if re.search("[अ-ह]", text) else "How can I help?")
                 return
             if action := self.state.approved:
+                if previous and previous.request_id == action.request_id:
+                    self.state.total = previous.amount
                 # Execute the exact reviewed operation, never model-reconstructed arguments.
                 await self._execute(llm.FunctionToolCall(
                     name=action.name, arguments=action.request.model_dump_json(),
                     call_id=uuid4().hex), uuid4().hex)
                 action_result = self.state.results[-1][1]
+                if self.voice and previous:
+                    if action_result["success"]:
+                        ref = action_result["data"]["booking"]["booking_reference"]
+                        reply(("बुकिंग हो गई।" if previous.hindi else "Booking confirmed.") + f" Reference: {ref}")
+                    else:
+                        self.state.decline()
+                        reply(action_result["message"])
+                    return
                 if not self.providers:
                     reply(action_result["message"])
                     return
@@ -224,6 +252,17 @@ class Call:
                 group = uuid4().hex
                 for call in calls:
                     await self._execute(call, group)
+                if self.voice and (pending := self.state.pending) and pending.name in {
+                    "create_room_booking", "create_table_booking"
+                }:
+                    try:
+                        self.review = await review(pending, bool(re.search("[अ-ह]", text)))
+                    except ToolError as error:
+                        self.state.decline()
+                        reply(error.message)
+                        return
+                    reply(self.review.message)
+                    return
                 if any(result.get("error_code") == "VERIFICATION_REQUIRED"
                        for _, result in self.state.results[-len(calls):]):
                     reply("इस बुकिंग के लिए रिसेप्शन से संपर्क करें।" if re.search("[अ-ह]", text)
@@ -241,4 +280,5 @@ class Call:
                 reply(UNAVAILABLE)
         finally:
             self.state.approved = None
+            self.state.total = None
             log.info("turn_ms=%.1f", (perf_counter() - started) * 1000)

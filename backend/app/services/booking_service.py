@@ -1,4 +1,4 @@
-﻿from dataclasses import dataclass
+from dataclasses import dataclass
 from datetime import datetime, timedelta
 from decimal import Decimal
 from uuid import UUID, uuid5
@@ -9,7 +9,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.models import Booking, RoomType, TableType
 from app.schemas.booking import Cancel, CreateRoom, CreateTable, Lookup, Modify, Reservation
 from .availability_service import meal_period, occupancy, room_option, stay_period, table_option
-from .context import IST, ToolError, confirmation, identity, now
+from .context import IST, ToolError, confirmation, identity, now, reviewed_total
 from .hotel_service import estimate, hotel, owned
 
 Request = CreateRoom | CreateTable
@@ -73,6 +73,17 @@ async def quote(db: AsyncSession, request: Request, row: Inventory,
     return Quote(start, end, amount.quantize(Decimal("0.01")))
 
 
+async def preview(db: AsyncSession, request: Request) -> tuple[str, Decimal]:
+    """Read a provisional quote. Creation rechecks availability under lock."""
+    if isinstance(request, CreateRoom):
+        row = await db.get(RoomType, request.room_type_id)
+    else:
+        row = await db.get(TableType, request.table_type_id)
+    if row is None:
+        raise ToolError("INVENTORY_NOT_FOUND", "Unknown inventory category.")
+    return row.name, (await quote(db, request, row)).amount
+
+
 async def create(db: AsyncSession, request: Request) -> dict:
     """Use a trusted per-action UUID as the durable retry key and primary key."""
     key = confirmation(request)
@@ -86,6 +97,8 @@ async def create(db: AsyncSession, request: Request) -> dict:
             raise ToolError("REQUEST_CONFLICT", "Use a new confirmation for changed details.")
         return {"booking": details(existing), "duplicate": True}
     price = await quote(db, request, row)
+    if (expected := reviewed_total()) is not None and expected != price.amount:
+        raise ToolError("PRICE_CHANGED", "The price changed. Please request a new quote.")
     booking = Booking(
         id=key, booking_reference=reference, booking_type=kind,
         customer_name=request.customer_name, customer_phone=request.customer_phone,

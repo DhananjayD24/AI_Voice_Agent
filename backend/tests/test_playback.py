@@ -89,3 +89,18 @@ async def test_failure_is_bounded():
     assert p.clients["en-IN"].stream.call_count == 2
     assert any(c.args[0] == "audio_error" for c in p.report.call_args_list)
     await p.aclose()
+
+
+@pytest.mark.asyncio
+async def test_review_is_one_request_and_played_only_after_audio_finishes():
+    p = player()
+    socket = Socket()
+    p.clients["en-IN"].stream.return_value = socket
+    p.receive("response", "Meera, Luxury Villa, 10 June to 12 June, 3 guests, ₹18,000. Shall I book it?")
+    p.receive("response_end", "")
+    await p.task
+    p.clients["en-IN"].stream.assert_called_once()
+    assert "18000 rupees" in socket.parts[0]
+    p.output.wait_for_playout.assert_awaited_once()
+    assert [c.args[0] for c in p.report.call_args_list] == ["speaking", "played", "playback_end"]
+    await p.aclose()

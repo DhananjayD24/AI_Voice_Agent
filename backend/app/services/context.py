@@ -1,7 +1,8 @@
-﻿from contextlib import contextmanager
+from contextlib import contextmanager
 from contextvars import ContextVar
 from dataclasses import dataclass
 from datetime import datetime
+from decimal import Decimal
 from typing import Iterator
 from uuid import UUID
 from zoneinfo import ZoneInfo
@@ -33,6 +34,7 @@ class ExecutionContext:
     verified_phone: str | None = None
     approved: Input | None = None
     request_id: UUID | None = None
+    total: Decimal | None = None
 
 
 _current = ContextVar("receptionist", default=ExecutionContext())
@@ -56,6 +58,10 @@ def identity(phone: str | None = None) -> str:
     except ValueError:
         pass
     raise ToolError("VERIFICATION_REQUIRED", "Verify the customer's mobile number first.")
+
+
+def reviewed_total() -> Decimal | None:
+    return _current.get().total
 
 
 def confirmation(request: BaseModel) -> UUID:
