@@ -84,3 +84,16 @@ async def test_room_text_targets_only_caller():
     finally:
         task.cancel()
         await asyncio.gather(task, return_exceptions=True)
+
+
+async def test_room_job_connects_before_starting_pipeline():
+    from agent import entrypoint
+
+    ctx = Mock()
+    ctx.is_fake_job.return_value = False
+    ctx.connect = AsyncMock()
+    ctx.wait_for_participant = AsyncMock(side_effect=asyncio.CancelledError)
+    with pytest.raises(asyncio.CancelledError):
+        await entrypoint(ctx)
+    ctx.connect.assert_awaited_once()
+    ctx.wait_for_participant.assert_awaited_once()

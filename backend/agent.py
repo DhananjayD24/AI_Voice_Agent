@@ -39,21 +39,24 @@ async def send_replies(ctx: JobContext, identity: str, queue: asyncio.Queue) -> 
         await ctx.room.local_participant.publish_data(
             json.dumps({"kind": kind, "value": value}, ensure_ascii=False),
             reliable=True, destination_identities=[identity], topic="arya.events")
+        if kind == "ready":
+            logging.getLogger("arya").info("event_channel_ready")
 
 
 @server.rtc_session(agent_name=settings.livekit_agent_name)
 async def entrypoint(ctx: JobContext) -> None:
     identity = None
+    console = ctx.is_fake_job()
     replies = asyncio.Queue()
 
     def report(kind: str, value: str) -> None:
-        if ctx.is_fake_job:
+        if console:
             console_report(kind, value)
         elif kind in {"ready", "speech", "partial", "final", "response", "response_end",
                       "speaking", "playback_end", "audio_error", "error"}:
             replies.put_nowait((kind, value))
 
-    if not ctx.is_fake_job:
+    if not console:
         await ctx.connect(auto_subscribe=AutoSubscribe.AUDIO_ONLY)
         identity = (await ctx.wait_for_participant()).identity
 
