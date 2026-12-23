@@ -89,3 +89,32 @@ h3 svg,.conversation strong{color:var(--blue)}
  .conversation{height:420px}
 }
 @media(prefers-reduced-motion:reduce){.orb{transform:none!important}}
+
+.overview{display:grid;grid-template-columns:1.15fr 1fr;gap:20px}
+.overview article,.gate{padding:28px;overflow-wrap:anywhere}
+.overview h3{margin-bottom:18px}
+.overview section+section{border-top:1px solid var(--line);margin-top:16px;padding-top:16px}
+.overview p{margin:6px 0 12px}
+.overview span{background:#eef7ff;color:#1663ac;font-size:12px;padding:5px 10px;border-radius:8px}
+.intro{grid-column:1/-1;background:linear-gradient(110deg,#fff,#e7f8fd)}
+.intro h2{font-size:26px}
+.gate form{margin:60px auto;max-width:340px;text-align:center}
+.gate p{margin:12px 0}
+input,select,.records button,.filters label{border:1px solid #d6e0ec;border-radius:10px;padding:10px 12px;background:white;min-width:0}
+.gate input,.gate button{width:100%;margin-top:12px}
+.filters,footer,.records button,.filters label{display:flex;gap:10px;align-items:center;flex-wrap:wrap}
+.filters,footer{padding:20px}
+.filters label{flex:1;min-width:225px;flex-wrap:nowrap;color:var(--muted)}
+.filters input{padding:0;border:none;width:100%}
+.records button{color:var(--blue);font-weight:600}
+.records button svg{width:16px;height:16px}
+.records [role=status]{text-align:center;padding:42px}
+table{width:100%;text-align:left;font-size:13px}
+th,td{padding:16px;white-space:nowrap;border-bottom:1px solid var(--line)}
+td.whitespace-normal{white-space:normal;min-width:180px;overflow-wrap:anywhere}
+th{background:#f5f9fe;color:var(--muted);font-weight:600}
+td .pill{text-transform:capitalize;font-size:12px}
+.cancelled{background:#ffebed;color:#b01835}
+.pending{background:#fff1d2;color:#935500}
+footer{justify-content:flex-end;color:var(--muted);font-size:13px}
+@media(max-width:900px){.overview{grid-template-columns:1fr}.overview article{padding:20px}.overview .float-right{float:none;display:block}.filters label{flex-basis:100%}}
