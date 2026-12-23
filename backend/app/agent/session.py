@@ -11,6 +11,7 @@ from uuid import UUID, uuid4
 from livekit.agents import llm
 
 from app.core.config import settings
+from .language import caller_hindi, comparing, comparison
 from .prompt import instructions
 from .providers import Providers, build_providers
 from app.services.context import ToolError
@@ -40,6 +41,7 @@ class Call:
         self._timer: asyncio.TimerHandle | None = None
         self._first = True
         self.voice = False
+        self.hindi = False
         self.review: Review | None = None
         self.played_review: UUID | None = None
         self._arm()
@@ -151,8 +153,10 @@ class Call:
         started = perf_counter()
         first = True
         action_result = None
+        self.hindi = caller_hindi(text, self.hindi)
+        self.history.items[0] = self.history.items[0].model_copy(update={"content": [instructions(self.hindi)]})
         unavailable = ("अभी जवाब नहीं दे पा रही हूँ। कृपया फिर कोशिश करें।"
-                       if re.search("[अ-ह]", text) else UNAVAILABLE)
+                       if self.hindi else UNAVAILABLE)
 
         def emit(part: str) -> None:
             nonlocal first
@@ -194,7 +198,7 @@ class Call:
                     reply("बुकिंग नहीं की गई।" if previous.hindi else "No booking made.")
                     return
             if self.voice and HELLO.fullmatch(text):
-                reply("जी, बताइए।" if re.search("[अ-ह]", text) else "How can I help?")
+                reply("जी, बताइए।" if self.hindi else "How can I help?")
                 return
             if action := self.state.approved:
                 if previous and previous.request_id == action.request_id:
@@ -214,6 +218,11 @@ class Call:
                     return
                 if not self.providers:
                     reply(action_result["message"])
+                    return
+            if comparing(text):
+                result = await self.state.invoke(self.registry, "get_room_types", "{}")
+                if answer := comparison(text, result["data"].get("room_types", []), self.hindi):
+                    reply(answer)
                     return
             if not self.providers:
                 reply(unavailable)
@@ -272,7 +281,7 @@ class Call:
                     "create_room_booking", "create_table_booking"
                 }:
                     try:
-                        self.review = await review(pending, bool(re.search("[अ-ह]", text)))
+                        self.review = await review(pending, bool(self.hindi))
                     except ToolError as error:
                         self.state.decline()
                         reply(error.message)
@@ -281,7 +290,7 @@ class Call:
                     return
                 if any(result.get("error_code") == "VERIFICATION_REQUIRED"
                        for _, result in self.state.results[-len(calls):]):
-                    reply("इस बुकिंग के लिए रिसेप्शन से संपर्क करें।" if re.search("[अ-ह]", text)
+                    reply("इस बुकिंग के लिए रिसेप्शन से संपर्क करें।" if self.hindi
                           else "Please contact reception for help with this booking.")
                     return
             reply("I couldn't finish that request. Please contact reception.")
