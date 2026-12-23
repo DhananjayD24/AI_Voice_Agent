@@ -41,9 +41,9 @@ async def test_enquiry_tools_and_switch(caplog):
     a = Script("groq", [tool("get_hotel_info", topic="pool")], [APIConnectionError()])
     b = Script("gemini", ["Pool ", "opens at 7."], ["Yes."])
     async with Call(Providers([a, b], 1)) as call:
-        answer = await turn(call, "Hi, when does the pool open?")
+        answer = await turn(call, "Hi, when does the pool open for children?")
         assert answer == HELLO + " Pool opens at 7."
-        assert a.requests[0].messages()[-1].text_content == "when does the pool open?"
+        assert a.requests[0].messages()[-1].text_content == "when does the pool open for children?"
         output = b.requests[0].items[-1]
         assert "07:00" in output.output
         assert await turn(call, "Is that AM?") == "Yes."
@@ -89,7 +89,7 @@ async def test_expiry_and_disconnect():
         await turn(call, "hi")
     model = Script("groq", [asyncio.Event()])
     live = Call(Providers([model], 1))
-    task = asyncio.create_task(turn(live, "Is there parking?"))
+    task = asyncio.create_task(turn(live, "Is there covered parking?"))
     await asyncio.sleep(.02)
     await live.aclose()
     assert await task == ""
@@ -99,7 +99,7 @@ async def test_expiry_and_disconnect():
 async def test_outage_and_repeated_tool_limit():
     models = [Script(name, [APIConnectionError()]) for name in ("groq", "gemini")]
     async with Call(Providers(models, 1)) as call:
-        assert await turn(call, "Breakfast?") == UNAVAILABLE
+        assert await turn(call, "Any vegan breakfast options?") == UNAVAILABLE
     model = Script("groq", *[[tool("get_table_types")] for _ in range(6)])
     async with Call(Providers([model], 1)) as call:
         assert "contact reception" in await turn(call, "Tables?")

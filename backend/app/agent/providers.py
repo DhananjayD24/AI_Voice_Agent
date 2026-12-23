@@ -1,6 +1,10 @@
 """Per-call LiveKit models. No background replay of customer conversations."""
 import asyncio
 import logging
+import math
+from datetime import datetime, timezone
+from email.utils import parsedate_to_datetime
+from time import monotonic
 from collections.abc import AsyncIterator
 from contextvars import ContextVar
 from typing import Any
@@ -41,19 +45,64 @@ def _failure_reason(exc: Exception) -> str:
     return type(exc).__name__
 
 
+def retry_seconds(response):
+    headers = getattr(response, "headers", {}) or {}
+    value = headers.get("retry-after") or headers.get("Retry-After")
+    if value is None:
+        return None
+    try:
+        seconds = float(value)
+    except (TypeError, ValueError):
+        try:
+            seconds = (parsedate_to_datetime(value) - datetime.now(timezone.utc)).total_seconds()
+        except (ValueError, TypeError, OverflowError):
+            return None
+    return max(1, seconds) if math.isfinite(seconds) else None
+
+
 class _CallStream(FallbackLLMStream):
     """LiveKit 1.9.6 normally probes recovery with a copy of the entire prompt."""
 
     async def _try_generate(self, *, llm: llm.LLM, check_recovery: bool = False) -> AsyncIterator[llm.ChatChunk]:
+        adapter = self._fallback_adapter
+        adapter.attempts += 1
+        adapter.retry_after.pop(llm, None)
+        started = monotonic()
+        usage = None
         try:
             async for chunk in super()._try_generate(llm=llm, check_recovery=check_recovery):
+                if chunk.usage:
+                    usage = chunk.usage  # cumulative snapshot, never sum chunks
                 yield chunk
+            adapter.failures.pop(llm, None)
+            adapter.blocked.pop(llm, None)
         except Exception as exc:
             # LiveKit's default exception logging can include prompts and guest details.
+            # Some SDKs wrap status exceptions. Inspect only status and retry delay.
+            errors = [exc]
+            for _ in range(3):
+                inner = errors[-1].__cause__ or errors[-1].__context__
+                if not inner or inner in errors:
+                    break
+                errors.append(inner)
             status = getattr(exc, "status_code", None)
+            if any(getattr(e, "status_code", None) == 429 for e in errors):
+                status = 429
+                strikes = min(adapter.failures.get(llm, 0) + 1, 5)
+                adapter.failures[llm] = strikes
+                delay = adapter.retry_after.pop(llm, None) or next(
+                    (d for e in errors if (d := retry_seconds(getattr(e, "response", None))) is not None),
+                    2 ** strikes)
+                adapter.blocked[llm] = monotonic() + delay
+                log.warning("rate_limit model=%s http_status=429 cooldown_s=%.1f", llm.model, delay)
             log.warning("provider_attempt_failed model=%s reason=%s http_status=%s",
                         llm.model, _failure_reason(exc), status if isinstance(status, int) else "-")
             raise
+        finally:
+            log.info("provider=%s model=%s latency_ms=%.1f input_tokens=%s output_tokens=%s tools=%d",
+                     llm.label, llm.model, (monotonic() - started) * 1000,
+                     usage.prompt_tokens if usage else "-", usage.completion_tokens if usage else "-",
+                     len(self._tools))
 
     def _try_recovery(self, llm: llm.LLM) -> None:
         # Allow selection on the next failure. Sticky ordering still favors the
@@ -66,12 +115,30 @@ class Providers(llm.FallbackAdapter):
     """A sticky adapter owned by one call, with at most one try per model."""
 
     def __init__(self, models: list[llm.LLM], timeout: float):
+        self.blocked = {}
+        self.failures = {}
+        self.attempts = 0
+        self.retry_after = {}
+        for model in models:
+            if isinstance(model, groq.LLM):
+                # Pinned LiveKit discards HTTP headers when translating OpenAI errors.
+                # Capture just the delay before the streaming task propagates the 429.
+                async def capture(response, target=model):
+                    if response.status_code == 429 and (delay := retry_seconds(response)):
+                        self.retry_after[target] = delay
+
+                model._client._client.event_hooks["response"].append(capture)
         super().__init__(models, sticky=True, max_retry_per_llm=0,
                          attempt_timeout=timeout, first_token_timeout=timeout,
                          retry_on_chunk_sent=False)
         self.models = models
         self.timeout = timeout
         self.on("llm_availability_changed", self._availability)
+
+    def _llm_order(self):
+        now = monotonic()
+        return [i for i in super()._llm_order()
+                if self.blocked.get(self._llm_instances[i], 0) <= now]
 
     def _availability(self, event: Any) -> None:
         if not event.available:

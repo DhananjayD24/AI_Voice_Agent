@@ -10,6 +10,7 @@ from uuid import UUID, uuid4
 from livekit.agents import function_tool, llm
 from pydantic import ValidationError
 
+from .budget import schema_for_model
 from app import tools
 from app.schemas.common import Input, normalize_phone
 from app.services.context import ExecutionContext, trusted
@@ -29,6 +30,7 @@ class Pending:
 class CallTools:
     """Only the application can verify identity or approve the exact pending request."""
     customer: dict = field(default_factory=dict)
+    tool_count: int = 0
     results: list[tuple[str, Result]] = field(default_factory=list)
     pending: Pending | None = None
     verified_phone: str | None = None
@@ -55,6 +57,7 @@ class CallTools:
     def clear(self) -> None:
         self.customer.clear()
         self.results.clear()
+        self.tool_count = 0
         self.verified_phone = None
         self.decline()
 
@@ -64,7 +67,7 @@ class CallTools:
         declaration = {
             "name": name,
             "description": inspect.getdoc(operation) or name,
-            "parameters": schema.model_json_schema(),
+            "parameters": schema_for_model(schema.model_json_schema()),
         }
 
         @function_tool(raw_schema=declaration)
@@ -114,7 +117,9 @@ class CallTools:
             result = {"success": False, "message": "The tool is unavailable.",
                       "error_code": "TOOL_ERROR", "data": {}}
         label = name if known else "unknown"
+        self.tool_count += 1
         self.results.append((label, result))
+        del self.results[:-16]  # retain at least one full round for verification checks
         log.info("tool=%s status=%s elapsed_ms=%.1f", label, result.get("error_code", "ok"),
                  (perf_counter() - start) * 1000)
         return result

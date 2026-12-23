@@ -12,7 +12,7 @@ async def test_language_tracks_guest_across_contact_details():
     model = Script("groq", ["जी"], ["जी"], ["Sure"], ["Yes"])
     async with Call(Providers([model], 2)) as call:
         call.open_voice("Hotel")
-        for text in ("मुझे कमरा चाहिए", "9876543210", "Can we speak English?", "What is check-in time?"):
+        for text in ("मुझे कमरा चाहिए", "9876543210", "Can we speak English?", "Can we check in early?"):
             await turn(call, text)
         assert ["only in English" in req.messages()[0].text_content for req in model.requests] == [
             False, False, True, True]

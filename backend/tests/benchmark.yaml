@@ -1,0 +1,6 @@
+services:
+  suite:
+    build:
+      args:
+        BENCHMARK: "1"
+    command: ["sh", "-ec", "alembic upgrade head && python -m pytest -qs -p no:cacheprovider tests/benchmark.py"]

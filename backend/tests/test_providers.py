@@ -38,6 +38,9 @@ class ScriptStream(llm.LLMStream):
             if isinstance(item, asyncio.Event):
                 await item.wait()
                 continue
+            if isinstance(item, llm.CompletionUsage):
+                self._event_ch.send_nowait(llm.ChatChunk(id="example", usage=item))
+                continue
             delta = (llm.ChoiceDelta(content=item) if isinstance(item, str)
                      else llm.ChoiceDelta(tool_calls=[item]))
             self._event_ch.send_nowait(llm.ChatChunk(id="example", delta=delta))
@@ -63,6 +66,9 @@ async def test_sticky_and_return(failure, caplog):
         assert await complete(adapter) == "one"
         assert await complete(adapter) == "two"
         assert len(a.requests) == 1
+        if isinstance(failure, APIStatusError):
+            assert adapter.blocked[a] > 0
+            adapter.blocked[a] = 0  # simulate quota replenishment
         assert await complete(adapter) == "back"
         assert "private caller text" not in caplog.text
         assert "provider_failed" in caplog.text

@@ -30,9 +30,15 @@ class VoiceInput:
         # Results stay in speech order even when one utterance needs Whisper.
         # If more speech starts before the last final arrives, combine both.
         pending = []
+        last_generation = -1
         while (item := await self._results.get()) is not None:
             generation, task = item
             text = await task
+            # A final belongs to exactly one VAD endpoint. A later deliberate
+            # repetition (including a fresh confirmation) has its own generation.
+            if generation <= last_generation:
+                continue
+            last_generation = generation
             if text:
                 pending.append(text)
             if generation != self._generation or not pending:
