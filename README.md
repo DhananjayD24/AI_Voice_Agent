@@ -356,6 +356,44 @@ command and type `/confirm <id>` using the reviewed ID from `/pending`.
 The terminal cannot grant identity verification. A chat message saying "yes"
 or claiming a verified phone cannot authorize a write or disclose bookings.
 
+### LLM usage and offline benchmark
+
+Arya answers common single-topic questions and exact published FAQs locally.
+Other requests use tools selected from the guest's words and call state.
+The model receives structured details, up to three preceding guest turns
+and the current turn with its tool results. The host still owns approval,
+verification and the exact pending request.
+
+In voice worker logs, `llm_calls` counts actual provider attempts including
+fallback. `rounds` counts model rounds and `tool_calls` includes local lookups.
+Each attempt records provider, model, latency and the last reported
+`input_tokens` and `output_tokens`. A dash means usage was unavailable,
+as can happen on interruption or early termination after a question.
+A 429 puts that provider on cooldown within the call. Arya honors available
+Retry-After delays and otherwise backs off from 2 to 32 seconds. Other calls
+can still compete for the same account quota.
+
+Run the ten-turn synthetic benchmark from the repository root. The image build
+downloads tiktoken and its encoding. Execution uses isolated PostgreSQL and
+scripted models without hosted credits.
+
+```powershell
+docker compose -p arya-budget-test -f backend/tests/compose.yaml -f backend/tests/benchmark.yaml up --build --abort-on-container-exit --exit-code-from suite
+docker compose -p arya-budget-test -f backend/tests/compose.yaml -f backend/tests/benchmark.yaml down
+```
+
+| Metric | Baseline 5e2e238 | Optimized |
+| --- | ---: | ---: |
+| Requests | 15 | 9 |
+| Estimated total input tokens | 54,769 | 8,227 |
+| Estimated mean per request | 3,651 | 914 |
+| Largest request | 4,235 | 1,130 |
+
+The benchmark counts compact JSON for LiveKit's OpenAI messages and tool
+declarations with o200k_base. It covers three FAQs, room categories, table
+availability and five follow-ups. Live billing, reply quality, provider
+latency and the frequency of 429s require observation on real calls.
+
 ### Offline conversation demo and tests
 
 After the Docker images are built, this scripted demo and the tests have no
