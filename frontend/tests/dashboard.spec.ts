@@ -58,6 +58,8 @@ test("optional LiveKit call with silent virtual microphone",async ({page,context
       silence.offset.value = 0;
       silence.connect(sink);
       silence.start();
+      const mic = sink.stream.getAudioTracks()[0];
+      Object.defineProperty(window, "testMic", {value:mic, configurable:true});
       return sink.stream;
     };
   });
@@ -70,4 +72,5 @@ test("optional LiveKit call with silent virtual microphone",async ({page,context
   await page.getByText("End Call").click();
   await expect(page.getByText("No conversation yet")).toBeVisible();
   await expect(page.getByText("00:00")).toBeVisible();
+  await expect.poll(()=>page.evaluate(()=>Reflect.get(window,"testMic").readyState)).toBe("ended");
 });

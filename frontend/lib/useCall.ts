@@ -2,6 +2,10 @@ import { useEffect, useRef, useState } from "react";
 import { Room, RoomEvent, Track } from "livekit-client";
 
 type Line = { who: "You" | "Arya"; text: string };
+function stopMicrophone(room: Room | null) {
+  room?.localParticipant.getTrackPublication(Track.Source.Microphone)?.track?.stop();
+}
+
 export function useCall() {
   const current = useRef<Room | null>(null);
   const [room, setRoom] = useState<Room>();
@@ -21,12 +25,14 @@ export function useCall() {
   useEffect(() => () => {
     const old = current.current;
     current.current = null;
+    stopMicrophone(old);
     void old?.disconnect();
   }, []);
 
   function end(message = "") {
     const old = current.current;
     current.current = null;
+    stopMicrophone(old);
     void old?.disconnect();
     setRoom(undefined);
     setLines([]);
@@ -52,23 +58,26 @@ export function useCall() {
     const active = () => current.current === client;
     const fail = (message: string) => { if (active()) end(message); };
     const timeout = setTimeout(() => fail("Arya did not connect. Check the voice worker and retry."), 35000);
+    let closing = false;
+    let closeTimer: ReturnType<typeof setTimeout> | undefined;
     let continuing = false;
     let ready = false;
     client.on(RoomEvent.Disconnected, () => {
       clearTimeout(timeout);
-      fail("Call disconnected. You can start a new call.");
+      clearTimeout(closeTimer);
+      fail(closing ? "" : "Call disconnected. You can start a new call.");
     });
     client.on(RoomEvent.ParticipantDisconnected, p => {
-      if (p.isAgent) fail("Arya left the call. Please reconnect.");
+      if (p.isAgent) fail(closing ? "" : "Arya left the call. Please reconnect.");
     });
-    client.on(RoomEvent.Reconnecting, () => active() && setPhase("Reconnecting"));
-    client.on(RoomEvent.Reconnected, () => active() && setPhase(ready ? "Listening" : "Connecting"));
+    client.on(RoomEvent.Reconnecting, () => active() && !closing && setPhase("Reconnecting"));
+    client.on(RoomEvent.Reconnected, () => active() && !closing && setPhase(ready ? "Listening" : "Connecting"));
     // The initial data packet may precede data-channel negotiation.
     // Only enable controls once both the worker and the microphone are ready.
     let published = false;
     let worker = false;
     function markReady() {
-      if (!active() || ready || !published || !worker) return;
+      if (!active() || closing || ready || !published || !worker) return;
       ready = true;
       clearTimeout(timeout);
       setStart(Date.now());
@@ -83,7 +92,20 @@ export function useCall() {
     client.on(RoomEvent.DataReceived, (bytes, from, _, topic) => {
       if (!active() || topic !== "arya.events" || !from?.isAgent) return;
       const {kind, value} = JSON.parse(new TextDecoder().decode(bytes));
+      if (closing && kind !== "response" && kind !== "response_end") {
+        if (kind === "playback_end" || kind === "ended") end();
+        return;
+      }
       switch (kind) {
+        case "farewell":
+          closing = true;
+          clearTimeout(timeout);
+          setPhase("Ending call");
+          setPartial("");
+          stopMicrophone(client);
+          // Clean up locally even if the final packet is lost.
+          closeTimer = setTimeout(() => { if (active()) end(); }, 13000);
+          break;
         case "ended": end(); break;
         case "ready":
           worker = true;

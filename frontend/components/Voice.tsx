@@ -48,14 +48,14 @@ export function Voice({call:c}: {call:ReturnType<typeof useCall>}) {
       <div className="center">
         {c.room ? <RoomContext.Provider value={c.room}><Audio/></RoomContext.Provider> : <Orb/>}
         <h2>Arya</h2>
-        <p>{c.muted ? "Microphone muted" : c.connected ? "Ask about rooms, dining or your stay" : "AI voice receptionist"}</p>
+        <p>{c.phase === "Ending call" ? "Goodbye" : c.muted ? "Microphone muted" : c.connected ? "Ask about rooms, dining or your stay" : "AI voice receptionist"}</p>
       </div>
       <div className="actions">
         {c.error && <p role="alert">{c.error}</p>}
         <div className="flex justify-center gap-3">
           {c.room ? <button className="primary danger" onClick={()=>c.end()}><PhoneOff/>End Call</button> :
             <button className="primary" onClick={c.start}><Phone/>Start Call</button>}
-          <button className="mute" aria-label={c.muted?"Unmute":"Mute"} title={c.muted?"Unmute":"Mute"} disabled={!c.connected} onClick={c.toggle}>{c.muted?<MicOff/>:<Mic/>}</button>
+          <button className="mute" aria-label={c.muted?"Unmute":"Mute"} title={c.muted?"Unmute":"Mute"} disabled={!c.connected || c.phase === "Ending call"} onClick={c.toggle}>{c.muted?<MicOff/>:<Mic/>}</button>
         </div>
         <small><Globe2 size={15}/> English <b>·</b> Hindi <b>·</b> Hinglish</small>
       </div>

@@ -22,6 +22,32 @@ open the frontend, click **Start Call**, allow microphone access and wait for Ar
 Ask your question directly. Say “Goodbye”, “That's all” or “कॉल काट दो”
 to end the call after a brief farewell. **End Call** disconnects immediately.
 
+### One-call voice test without saving reservations
+
+Use headphones. Start a call, wait for Arya's greeting, then speak one line
+at a time. Answer any follow-up questions naturally. Use only synthetic guest
+details. **Say “No” after each review.** A clear yes can save a real booking.
+
+| Say | Check |
+| --- | --- |
+| Can we speak in Hindi? | Arya switches to Hindi without repeating the greeting. |
+| आपका होटल कहाँ है? | Location matches Hotel Overview. |
+| Breakfast कब मिलता है? | Listen for a natural time. |
+| What types of rooms do you have? | Interrupt mid-answer with the next question. |
+| सिर्फ Deluxe Room का rate बताइए। | Old audio stops. Listen for rupees per night. |
+| Please book one Deluxe Room for two adults, arriving next Monday for two nights. | Arya checks live availability and remembers occupancy and dates. |
+| Demo Guest. Then give 9876543210 when asked for a number. | Check the dates, room, guest count and total in the review. |
+| No. | No confirmation or reference should appear. |
+| कल रात आठ बजे चार लोगों के लिए एक टेबल बुक करनी है। | Check that Arya understands a natural time and switches to dining. |
+| Use the same guest details. | Check the dining review. Repeat the test details if requested. |
+| No. | No reservation is created. |
+| Thanks, bye. Have a nice day! | Arya finishes speaking. The microphone stops, the timer resets and Start Call returns. |
+
+Say “Hi” during the farewell to check it cannot reopen the call. Start a new
+call to speak with Arya again. If a category is sold out, choose an available
+alternative. Use an isolated test database for the affirmative booking path.
+
+
 ### Booking a room or table
 
 Give Arya the guest name, contact number, category, dates or dining time,
