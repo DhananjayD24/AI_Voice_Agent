@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { Room, RoomEvent, ParticipantKind } from "livekit-client";
+import { Room, RoomEvent, Track } from "livekit-client";
 
 type Line = { who: "You" | "Arya"; text: string };
 export function useCall() {
@@ -59,19 +59,34 @@ export function useCall() {
       fail("Call disconnected. You can start a new call.");
     });
     client.on(RoomEvent.ParticipantDisconnected, p => {
-      if (p.kind === ParticipantKind.AGENT) fail("Arya left the call. Please reconnect.");
+      if (p.isAgent) fail("Arya left the call. Please reconnect.");
     });
     client.on(RoomEvent.Reconnecting, () => active() && setPhase("Reconnecting"));
     client.on(RoomEvent.Reconnected, () => active() && setPhase(ready ? "Listening" : "Connecting"));
+    // The initial data packet may precede data-channel negotiation.
+    // Only enable controls once both the worker and the microphone are ready.
+    let published = false;
+    let worker = false;
+    function markReady() {
+      if (!active() || ready || !published || !worker) return;
+      ready = true;
+      clearTimeout(timeout);
+      setStart(Date.now());
+      setPhase("Listening");
+    }
+    client.on(RoomEvent.TrackSubscribed, (track, _, participant) => {
+      if (participant.isAgent && track.kind === Track.Kind.Audio) {
+        worker = true;
+        markReady();
+      }
+    });
     client.on(RoomEvent.DataReceived, (bytes, from, _, topic) => {
-      if (!active() || topic !== "arya.events" || from?.kind !== ParticipantKind.AGENT) return;
+      if (!active() || topic !== "arya.events" || !from?.isAgent) return;
       const {kind, value} = JSON.parse(new TextDecoder().decode(bytes));
       switch (kind) {
         case "ready":
-          ready = true;
-          clearTimeout(timeout);
-          setStart(Date.now());
-          setPhase("Listening");
+          worker = true;
+          markReady();
           break;
         case "speech":
           continuing = false;
@@ -107,6 +122,8 @@ export function useCall() {
       await client.connect(url, token);
       if (!active()) return void client.disconnect();
       await client.localParticipant.setMicrophoneEnabled(true);
+      published = true;
+      markReady();
       if (!active()) await client.disconnect();
     } catch (e) {
       clearTimeout(timeout);
