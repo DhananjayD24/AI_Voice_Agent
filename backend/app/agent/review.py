@@ -1,4 +1,4 @@
-"""Voice consent applies to one fully played new reservation summary."""
+"""Voice consent applies to one fully played reservation or callback summary."""
 import json
 import re
 from dataclasses import dataclass
@@ -8,6 +8,7 @@ from uuid import UUID, uuid4
 from livekit.agents import llm
 
 from app.schemas.booking import CreateRoom, CreateTable
+from app.schemas.callback import Callback
 from app.services.booking_service import preview
 from app.services.context import ToolError
 
@@ -17,7 +18,7 @@ from .tools import Pending
 @dataclass(frozen=True)
 class Review:
     request_id: UUID
-    amount: Decimal
+    amount: Decimal | None
     message: str
     hindi: bool
 
@@ -44,8 +45,17 @@ async def review(pending: Pending, hindi: bool) -> Review:
     from app.db.session import Session
 
     request = pending.request
+    if isinstance(request, Callback):
+        phone = " ".join(request.customer_phone[-10:])
+        if hindi:
+            message = (f"{request.customer_name}, {request.reason} के लिए {phone} पर "
+                       "कॉलबैक का अनुरोध भेज दूँ?")
+        else:
+            message = (f"{request.customer_name}, shall I request a callback at {phone} "
+                       f"about {request.reason}?")
+        return Review(pending.request_id, None, message, hindi)
     if not isinstance(request, (CreateRoom, CreateTable)):
-        raise ToolError("INVALID_INPUT", "Only new reservations can be approved by voice.")
+        raise ToolError("INVALID_INPUT", "Only new reservations and callbacks can be approved by voice.")
     async with Session() as db:
         name, amount = await preview(db, request)
     if isinstance(request, CreateRoom):

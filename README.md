@@ -59,6 +59,16 @@ Copy the reference from the transcript before hanging up. There is no OTP step.
 Private guest lookups, changes and cancellations require verified ownership.
 Ask reception for help with those operations.
 
+### Requesting a callback
+
+Ask Arya to have reception call you back. Give your name, Indian mobile
+number and the reason for the call. Listen to the full summary before
+confirming. Agreeing to the initial offer alone does not save anything.
+If you change a detail, listen to the updated summary and confirm again.
+Staff can find the saved request under **Callback Requests** with status
+**Pending**. A repeated request for the same phone and reason reuses the
+existing pending entry.
+
 ### Checking reservations as staff
 
 Open **Bookings**. In your local `backend/.env`, copy only the value after

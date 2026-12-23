@@ -160,7 +160,7 @@ class Memory:
         names = set()
         if facts or "restaurant" in phrase:
             names.add("get_hotel_info")
-        if re.search(r"callback|call (?:me|back)|कॉल", phrase):
+        if re.search(r"call[ -]?back|call (?:me|us)|phone me|ring me|कॉल|फोन कर|फ़ोन कर", phrase):
             names.add("create_callback_request")
         if re.search(r"cancel|refund|polic|रद्द|कैंसल", phrase):
             names.add("get_cancellation_policy")
@@ -174,12 +174,20 @@ class Memory:
             if action in names:
                 self.followup = action
                 break
+        if self.followup == "create_callback_request":
+            explicit = "create_callback_request" in names
+            if not explicit and re.search(r"^(?:book|reserve|cancel) |बुक कर", phrase):
+                self.followup = ""
+            else:
+                names.add("create_callback_request")
+                if explicit or not (room or table):
+                    return [tool for name, tool in registry.items() if name in names]
         if self.followup and not (room or table or facts):
             names.add(self.followup)
         if state.pending:
             names.add(state.pending.name)
         kinds = [k for k, hit in (("room", room), ("table", table)) if hit]
-        if len(kinds) == 1 and (booking or not names):
+        if len(kinds) == 1 and (booking or not names) and "create_callback_request" not in names:
             if self.kind != kinds[0]:
                 self.answers.clear()
                 self.request = ""

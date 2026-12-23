@@ -208,8 +208,13 @@ class Call:
                     self.review = previous
                     reply(previous.message)
                     return
+                callback = self.state.pending and self.state.pending.name == "create_callback_request"
                 self.state.decline()
                 if decision(text) == "decline":
+                    if callback:
+                        self.memory.followup = ""
+                        reply("कॉलबैक का अनुरोध नहीं भेजा गया।" if previous.hindi else "No callback requested.")
+                        return
                     self.memory.searches.pop(self.memory.kind, None)
                     reply("बुकिंग नहीं की गई।" if previous.hindi else "No booking made.")
                     return
@@ -225,6 +230,17 @@ class Call:
                     call_id=uuid4().hex), uuid4().hex)
                 action_result = self.state.results[-1][1]
                 if self.voice and previous:
+                    if action.name == "create_callback_request":
+                        if not action_result["success"]:
+                            self.state.decline()
+                            reply(action_result["message"])
+                        elif action_result["data"]["duplicate"]:
+                            reply("कॉलबैक का अनुरोध पहले से दर्ज है।" if previous.hindi
+                                  else "This callback request is already on file.")
+                        else:
+                            reply("कॉलबैक का अनुरोध दर्ज हो गया है।" if previous.hindi
+                                  else "Your callback request has been recorded.")
+                        return
                     if action_result["success"]:
                         ref = action_result["data"]["booking"]["booking_reference"]
                         reply(("बुकिंग हो गई।" if previous.hindi else "Booking confirmed.") + f" Reference: {ref}")
@@ -252,6 +268,12 @@ class Call:
                 if self.state.pending:
                     reply(await self._review_message())
                     return
+            if self.voice and not previous and decision(text) == "approve":
+                last = self.history.items[-2]
+                if (isinstance(last, llm.ChatMessage) and last.role == "assistant" and not last.interrupted
+                        and (last.text_content or "").rstrip().endswith("?")
+                        and re.search(r"call[ -]?back|कॉल\s*बैक", last.text_content or "", re.I)):
+                    self.memory.followup = "create_callback_request"
             self.memory.collect(self.history, text)
             selected = self.memory.select(text, self.state, self.registry)
             calls_left = MAX_CALLS
@@ -306,7 +328,7 @@ class Call:
                 for call in calls:
                     await self._execute(call, group)
                 if self.voice and (pending := self.state.pending) and pending.name in {
-                    "create_room_booking", "create_table_booking"
+                    "create_room_booking", "create_table_booking", "create_callback_request"
                 }:
                     reply(await self._review_message())
                     return
