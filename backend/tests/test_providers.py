@@ -90,3 +90,15 @@ async def test_plugins_construct_without_network():
     assert len(adapter.models) == 2
     await adapter.aclose()
     assert build_providers(Settings(groq_api_key="", gemini_api_key="")) is None
+
+
+async def test_streamed_validation_error_is_classified_without_sensitive_data(caplog):
+    error = APIConnectionError()
+    error.__cause__ = RuntimeError("tool call validation failed: reservation_time for private guest 9876543210")
+    adapter = Providers([Script("groq", [error]), Script("gemini", ["ok"])], 1)
+    try:
+        assert await complete(adapter) == "ok"
+        assert "reason=tool_validation_reservation_time" in caplog.text
+        assert "private guest" not in caplog.text and "9876543210" not in caplog.text
+    finally:
+        await adapter.aclose()

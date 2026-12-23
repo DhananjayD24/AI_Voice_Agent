@@ -25,6 +25,22 @@ for name in ("livekit.agents", "livekit.plugins.google", "livekit.plugins.openai
     logging.getLogger(name).addFilter(_safe_record)
 
 
+def _failure_reason(exc: Exception) -> str:
+    # A streamed Groq validation error can arrive inside APIConnectionError.
+    # Only emit labels from this allowlist, never model output or guest data.
+    for error in (exc, exc.__cause__):
+        if error is None:
+            continue
+        detail = str(error).lower()
+        if "tool call validation" in detail or "tool_use_failed" in detail:
+            for field in ("reservation_time", "reservation_date", "check_in", "check_out",
+                          "room_type_id", "table_type_id", "guest_count", "customer_phone"):
+                if field in detail:
+                    return "tool_validation_" + field
+            return "tool_validation"
+    return type(exc).__name__
+
+
 class _CallStream(FallbackLLMStream):
     """LiveKit 1.9.6 normally probes recovery with a copy of the entire prompt."""
 
@@ -36,7 +52,7 @@ class _CallStream(FallbackLLMStream):
             # LiveKit's default exception logging can include prompts and guest details.
             status = getattr(exc, "status_code", None)
             log.warning("provider_attempt_failed model=%s reason=%s http_status=%s",
-                        llm.model, type(exc).__name__, status if isinstance(status, int) else "-")
+                        llm.model, _failure_reason(exc), status if isinstance(status, int) else "-")
             raise
 
     def _try_recovery(self, llm: llm.LLM) -> None:

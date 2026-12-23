@@ -87,3 +87,34 @@ async def test_consent_phrases_are_whole_turns():
     assert decision("Haan, confirm kar do") == "approve"
     for text in ("maybe", "yes don't book", "no, yes", "yes but wait", "ok"):
         assert decision(text) is None
+
+
+@pytest.mark.parametrize("kind,factory", [("room", stay), ("table", meal)])
+async def test_contact_collection_to_confirmed_row(kind, factory, day):
+    request = factory(day)
+    fields = request.model_dump(mode="json")
+    key = kind + "_type_id"
+    availability = {k: v for k, v in fields.items() if k not in (key, "customer_name", "customer_phone")}
+    availability[kind + "_type"] = "Luxury Villa" if kind == "room" else "Family Table"
+    if kind == "table":
+        fields["reservation_time"] = "13:00"
+    model = Script("groq",
+                   [tool("check_" + kind + "_availability", **availability)],
+                   ["What is your name?"], ["Your phone number?"],
+                   [tool("create_" + kind + "_booking", **fields)])
+    async with Call(Providers([model], 2)) as call:
+        call.open_voice("Resort")
+        assert "name" in await respond(call, "Reserve a " + kind)
+        assert "phone" in await respond(call, request.customer_name)
+        response = await respond(call, request.customer_phone)
+        assert call.review and response == call.review.message
+        assert call.state.pending.request == request
+        assert await count() == 0
+        confirmed = await respond(call, "Yes, please confirm")
+        async with Session() as db:
+            row = (await db.scalars(select(Booking))).one()
+            assert row.booking_reference in confirmed
+            assert row.booking_type == kind and row.status == "confirmed"
+            assert getattr(row, key) == getattr(request, key)
+            assert row.customer_phone == request.customer_phone
+        assert len(model.requests) == 4
