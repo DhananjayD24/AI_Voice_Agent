@@ -14,8 +14,7 @@ from app.core.config import settings
 from app.db.session import Session
 from app.models import Booking, CallbackRequest, RoomType, TableType
 from app.schemas.common import Kind, Status
-from app.schemas.hotel import Rooms, Tables, Topic
-from app.services import hotel_service
+from app.services import catalog
 
 
 def no_store(response: Response) -> None:
@@ -35,11 +34,7 @@ def staff(authorization: str = Header(default="")) -> None:
 @router.get("/hotel")
 async def overview():
     async with Session() as db:
-        return {
-            "hotel": await hotel_service.info(db, Topic()),
-            **await hotel_service.rooms(db, Rooms()),
-            **await hotel_service.tables(db, Tables()),
-        }
+        return await catalog.cache.read(db)
 
 
 async def page_of(query, page: int, size: int) -> dict:

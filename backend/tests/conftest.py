@@ -24,6 +24,8 @@ async def isolated_db(request, day):
         return
     if os.getenv("DATABASE_URL") != "postgresql://postgres@pg/tools_test" or os.getenv("APP_ENV") != "test":
         pytest.fail("Use docker compose -f tests/compose.yaml up --build --exit-code-from suite")
+    from app.services import catalog
+    catalog.cache = catalog.CatalogCache()
     from app.db.session import Session, engine
     from sqlalchemy import text
 

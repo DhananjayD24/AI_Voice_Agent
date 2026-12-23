@@ -1,10 +1,11 @@
-﻿from decimal import Decimal, ROUND_HALF_UP
+from decimal import Decimal, ROUND_HALF_UP
 
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.models import Booking, HotelInfo, RoomType, TableType
-from app.schemas.hotel import Hotel, Policy, PolicyDetails, Room, Rooms, Table, Tables, Topic
+from app.models import Booking, HotelInfo
+from app.schemas.hotel import Hotel, Policy, PolicyDetails, Rooms, Tables, Topic
+from . import catalog
 from .context import ToolError, identity, now
 
 
@@ -17,7 +18,7 @@ async def hotel(db: AsyncSession) -> HotelInfo:
 
 async def info(db: AsyncSession, request: Topic) -> dict:
     """Search only stored fields and FAQ entries, never generate missing answers."""
-    data = Hotel.model_validate(await hotel(db)).model_dump()
+    data = (await catalog.cache.read(db)).hotel.model_dump()
     if not request.topic:
         return data
     key = request.topic.lower().replace("-", "_").replace(" ", "_")
@@ -43,21 +44,20 @@ async def info(db: AsyncSession, request: Topic) -> dict:
 
 
 async def rooms(db: AsyncSession, request: Rooms) -> dict:
-    query = select(RoomType).order_by(RoomType.rate_per_night)
+    rows = (await catalog.cache.read(db)).room_types
     if request.guest_count:
-        query = query.where(RoomType.capacity >= request.guest_count)
+        rows = [r for r in rows if r.capacity >= request.guest_count]
     if request.max_price_per_night is not None:
-        query = query.where(RoomType.rate_per_night <= request.max_price_per_night)
+        rows = [r for r in rows if r.rate_per_night <= request.max_price_per_night]
     if request.room_type:
-        query = query.where(RoomType.name.icontains(request.room_type, autoescape=True))
-    return {"room_types": [Room.model_validate(r) for r in await db.scalars(query)]}
+        name = request.room_type.casefold()
+        rows = [r for r in rows if name in r.name.casefold()]
+    return {"room_types": rows}
 
 
 async def tables(db: AsyncSession, request: Tables) -> dict:
-    query = select(TableType).order_by(TableType.capacity)
-    if request.guest_count:
-        query = query.where(TableType.capacity >= request.guest_count)
-    return {"table_types": [Table.model_validate(t) for t in await db.scalars(query)]}
+    rows = (await catalog.cache.read(db)).table_types
+    return {"table_types": [t for t in rows if t.capacity >= (request.guest_count or 1)]}
 
 
 async def owned(db: AsyncSession, reference: str, phone: str | None = None,
@@ -73,7 +73,7 @@ async def owned(db: AsyncSession, reference: str, phone: str | None = None,
     return row
 
 
-def estimate(h: HotelInfo, kind: str, booking: Booking | None = None) -> PolicyDetails:
+def estimate(h: HotelInfo | Hotel, kind: str, booking: Booking | None = None) -> PolicyDetails:
     rules = h.cancellation_policy.get(kind)
     if rules and booking is None:
         return PolicyDetails(policy=rules)
@@ -100,7 +100,9 @@ def estimate(h: HotelInfo, kind: str, booking: Booking | None = None) -> PolicyD
 
 
 async def policy(db: AsyncSession, request: Policy) -> dict:
-    booking = None
-    if request.booking_reference:
-        booking = await owned(db, request.booking_reference, kind=request.booking_type)
+    if not request.booking_reference:
+        snapshot = await catalog.cache.read(db)
+        return estimate(snapshot.hotel, request.booking_type).model_dump(exclude_none=True)
+    # A personal refund must use current rules and verified ownership.
+    booking = await owned(db, request.booking_reference, kind=request.booking_type)
     return estimate(await hotel(db), request.booking_type, booking).model_dump(exclude_none=True)
